@@ -285,24 +285,32 @@ fun KnownHostsScreen(
                                     Spacer(Modifier.width(12.dp))
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${record.host}:${record.port}",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        Text(
+                                            text = "${record.host}:${record.port}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = formatLastConnected(record.lastConnectedAt),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                        )
+                                    }
                                     Text(
                                         text = "Algorithm: ${record.algorithm}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                    Text(
-                                        text = formatLastConnected(record.lastConnectedAt),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
