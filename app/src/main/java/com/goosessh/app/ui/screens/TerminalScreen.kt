@@ -219,6 +219,7 @@ fun TerminalScreen(
     val status by session.status.collectAsStateWithLifecycle()
     val prompt by session.prompt.collectAsStateWithLifecycle()
     val stats by session.stats.collectAsStateWithLifecycle()
+    val clipboardRequest by session.clipboardRequest.collectAsStateWithLifecycle()
 
     val tracker = remember { TerminalModifierTracker() }
     val focusRequester = remember { FocusRequester() }
@@ -946,6 +947,31 @@ fun TerminalScreen(
                         )
                         is SessionStatus.Connected, is SessionStatus.Exited -> Unit
                     }
+
+                    clipboardRequest?.let { request ->
+                        ClipboardNotice(
+                            hostLabel = spec.displayName(),
+                            onAllow = {
+                                val copied = session.allowRemoteClipboard(request)
+                                spec.connectionId?.let { connectionId ->
+                                    val current = repository.state.value.connections
+                                        .firstOrNull { it.id == connectionId }
+                                    if (current != null && !current.allowRemoteClipboard) {
+                                        repository.saveConnection(current.copy(allowRemoteClipboard = true))
+                                    }
+                                }
+                                Toast.makeText(
+                                    context,
+                                    if (copied) "Clipboard updated" else "Remote clipboard allowed",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            onDismiss = { session.dismissClipboardRequest(request) },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
                 }
 
                 if (settings.showExtraKeys && !extraKeysHidden && !settings.extraKeysAbove) {
@@ -1230,6 +1256,44 @@ private fun StatusBanner(
             TextButton(onClick = onAction) { Text(actionLabel, color = Color.White) }
             IconButton(onClick = onClose) {
                 Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClipboardNotice(
+    hostLabel: String,
+    onAllow: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "$hostLabel tried to set your clipboard",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            TextButton(onClick = onAllow) { Text("Allow") }
+            IconButton(onClick = onDismiss) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Dismiss clipboard notice",
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }

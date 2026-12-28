@@ -4,15 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Base64
 import android.util.Log
-import android.widget.Toast
 import androidx.compose.ui.graphics.Color
 import com.goosessh.app.data.AppRepository
 import com.goosessh.app.data.HostKeyRecord
@@ -118,7 +115,7 @@ class TerminalSession(
     private val activeForwardIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val transcriptLock = Any()
     private val transcript = TranscriptBuffer(MAX_TRANSCRIPT_BYTES)
-    private val clipboardBlockNoticeShown = AtomicBoolean(false)
+    private val clipboardGate = RemoteClipboardGate(spec.allowRemoteClipboard)
 
     val isClosed: Boolean get() = closed.get()
 
@@ -130,6 +127,9 @@ class TerminalSession(
 
     private val _stats = MutableStateFlow(SessionStats())
     val stats: StateFlow<SessionStats> = _stats.asStateFlow()
+
+    private val _clipboardRequest = MutableStateFlow<ClipboardRequest?>(null)
+    val clipboardRequest: StateFlow<ClipboardRequest?> = _clipboardRequest.asStateFlow()
 
     @Volatile private var statsCpu = true
     @Volatile private var statsRam = true
@@ -263,19 +263,28 @@ class TerminalSession(
         }
     }
 
+    fun allowRemoteClipboard(request: ClipboardRequest): Boolean {
+        clipboardGate.allow()
+        if (_clipboardRequest.value?.id != request.id) return false
+        _clipboardRequest.value = null
+        return copyToClipboard(request.text)
+    }
+
+    fun dismissClipboardRequest(request: ClipboardRequest) {
+        if (_clipboardRequest.value?.id == request.id) {
+            _clipboardRequest.value = null
+        }
+    }
+
     private fun handleRemoteClipboardCopy(text: String) {
-        if (spec.allowRemoteClipboard) {
-            copyToClipboard(text)
-        } else {
-            Log.w("TerminalSession", "Blocked OSC 52 clipboard write for ${spec.host}; opt-in is disabled")
-            if (clipboardBlockNoticeShown.compareAndSet(false, true)) {
-                Handler(Looper.getMainLooper()).post {
-                    Toast.makeText(
-                        appContext,
-                        "Remote clipboard write blocked — enable it in this connection's settings",
-                        Toast.LENGTH_LONG,
-                    ).show()
-                }
+        when (val action = clipboardGate.onRemoteCopy(text)) {
+            is RemoteClipboardGateAction.Copy -> copyToClipboard(action.text)
+            is RemoteClipboardGateAction.Ask -> {
+                Log.w("TerminalSession", "Blocked OSC 52 clipboard write for ${spec.host}; awaiting user opt-in")
+                _clipboardRequest.value = action.request
+            }
+            RemoteClipboardGateAction.Ignore -> {
+                Log.w("TerminalSession", "Blocked OSC 52 clipboard write for ${spec.host}; opt-in is disabled")
             }
         }
     }
@@ -1016,12 +1025,11 @@ class TerminalSession(
         }
     }
 
-    private fun copyToClipboard(text: String) {
-        runCatching {
-            val clipboard = appContext.getSystemService(ClipboardManager::class.java) ?: return
-            clipboard.setPrimaryClip(ClipData.newPlainText("GooseSSH", text))
-        }
-    }
+    private fun copyToClipboard(text: String): Boolean = runCatching {
+        val clipboard = appContext.getSystemService(ClipboardManager::class.java) ?: return false
+        clipboard.setPrimaryClip(ClipData.newPlainText("GooseSSH", text))
+        true
+    }.getOrDefault(false)
 }
 
 
