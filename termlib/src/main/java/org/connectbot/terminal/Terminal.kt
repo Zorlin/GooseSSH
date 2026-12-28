@@ -146,6 +146,7 @@ private enum class GestureType {
     DoubleTap,
     AlternateScroll,
     AlternateMouseScroll,
+    MouseDrag,
 }
 
 /**
@@ -1225,6 +1226,9 @@ internal fun TerminalWithAccessibility(
                             val down = awaitFirstDown(requireUnconsumed = true)
                             if (isReviewMode || touchExplorationEnabled) return@awaitEachGesture
                             val snapshotAtDown = screenState.snapshot
+                            val mouseClickCandidate = snapshotAtDown.alternateScreen &&
+                                snapshotAtDown.mouseReporting &&
+                                selectionManager.mode == SelectionMode.NONE
                             // A new gesture supersedes any single-tap action still waiting to
                             // disambiguate from a double-tap.
                             pendingSingleTapJob?.cancel()
@@ -1319,8 +1323,9 @@ internal fun TerminalWithAccessibility(
                                 startAutoScroll()
                             }
 
-                            // 1a. Check for double-tap to start word selection
-                            val isDoubleTap = (down.uptimeMillis - tapTracker.lastTimestamp) < viewConfiguration.doubleTapTimeoutMillis &&
+                            // 1a. Check for double-tap to start word selection (unless taps are mouse clicks in a TUI)
+                            val isDoubleTap = !mouseClickCandidate &&
+                                (down.uptimeMillis - tapTracker.lastTimestamp) < viewConfiguration.doubleTapTimeoutMillis &&
                                 (down.position - tapTracker.lastPosition).getDistanceSquared() < touchSlopSquared
 
                             if (gestureType == GestureType.Undetermined && isDoubleTap) {
@@ -1542,19 +1547,22 @@ internal fun TerminalWithAccessibility(
                             val pagingCandidate = currentOnPageGesture != null &&
                                 down.position.x <= size.width / 3f &&
                                 selectionManager.mode == SelectionMode.NONE
-                            val alternateMouseCandidate = snapshotAtDown.alternateScreen &&
-                                snapshotAtDown.mouseReporting &&
-                                selectionManager.mode == SelectionMode.NONE
+                            val alternateMouseCandidate = mouseClickCandidate
+                            val mouseDragCandidate = mouseClickCandidate && snapshotAtDown.mouseDragReporting
                             val alternateScrollCandidate = currentOnAlternateScreenScroll != null &&
                                 snapshotAtDown.alternateScreen &&
                                 !snapshotAtDown.mouseReporting &&
                                 selectionManager.mode == SelectionMode.NONE
                             val wheelStepPx = (baseCharHeight * 2f).coerceAtLeast(1f)
                             val wheelAccumulator = WheelScrollAccumulator(wheelStepPx)
-                            val mouseCol = ((down.position.x / baseCharWidth).toInt() + 1)
-                                .coerceIn(1, snapshotAtDown.cols)
-                            val mouseRow = ((down.position.y / baseCharHeight).toInt() + 1)
-                                .coerceIn(1, snapshotAtDown.rows)
+                            fun mouseColAt(position: Offset): Int =
+                                ((position.x / baseCharWidth).toInt() + 1).coerceIn(1, snapshotAtDown.cols)
+                            fun mouseRowAt(position: Offset): Int =
+                                ((position.y / baseCharHeight).toInt() + 1).coerceIn(1, snapshotAtDown.rows)
+                            val mouseCol = mouseColAt(down.position)
+                            val mouseRow = mouseRowAt(down.position)
+                            var lastMouseCol = mouseCol
+                            var lastMouseRow = mouseRow
                             fun emitWheelScroll(scrollPx: Float) {
                                 val ticks = wheelAccumulator.addScrollPx(scrollPx)
                                 if (ticks == 0) return
@@ -1618,6 +1626,25 @@ internal fun TerminalWithAccessibility(
                                                     if (accumulated != 0f) emitWheelScroll(accumulated)
                                                     GestureType.AlternateMouseScroll
                                                 }
+                                                mouseDragCandidate && singleTouch && !verticalDrag -> {
+                                                    lastMouseCol = mouseColAt(change.position)
+                                                    lastMouseRow = mouseRowAt(change.position)
+                                                    terminalEmulator.dispatchMouseButton(
+                                                        button = 0,
+                                                        pressed = true,
+                                                        motion = false,
+                                                        col = mouseCol,
+                                                        row = mouseRow,
+                                                    )
+                                                    terminalEmulator.dispatchMouseButton(
+                                                        button = 0,
+                                                        pressed = true,
+                                                        motion = true,
+                                                        col = lastMouseCol,
+                                                        row = lastMouseRow,
+                                                    )
+                                                    GestureType.MouseDrag
+                                                }
                                                 alternateScrollCandidate && singleTouch && verticalDrag -> {
                                                     alternateScrollAccumulator.reset()
                                                     val accumulated = -panAccumulator.y + dragAmount.y
@@ -1676,6 +1703,20 @@ internal fun TerminalWithAccessibility(
                                         GestureType.AlternateMouseScroll -> {
                                             if (singleTouch) {
                                                 emitWheelScroll(-dragAmount.y)
+                                            }
+                                        }
+
+                                        GestureType.MouseDrag -> {
+                                            if (singleTouch) {
+                                                lastMouseCol = mouseColAt(change.position)
+                                                lastMouseRow = mouseRowAt(change.position)
+                                                terminalEmulator.dispatchMouseButton(
+                                                    button = 0,
+                                                    pressed = true,
+                                                    motion = true,
+                                                    col = lastMouseCol,
+                                                    row = lastMouseRow,
+                                                )
                                             }
                                         }
 
@@ -1782,6 +1823,16 @@ internal fun TerminalWithAccessibility(
                                     }
                                 }
 
+                                GestureType.MouseDrag -> {
+                                    terminalEmulator.dispatchMouseButton(
+                                        button = 0,
+                                        pressed = false,
+                                        motion = false,
+                                        col = lastMouseCol,
+                                        row = lastMouseRow,
+                                    )
+                                }
+
                                 GestureType.AlternateMouseScroll -> {
                                     val velocityY = velocityTracker.calculateVelocity().y
                                     if (abs(velocityY) > 300f) {
@@ -1831,6 +1882,23 @@ internal fun TerminalWithAccessibility(
                                     // until the double-tap timeout passes.
                                     if (selectionManager.mode != SelectionMode.NONE) {
                                         selectionManager.clearSelection()
+                                    } else if (mouseClickCandidate) {
+                                        val clickCol = mouseColAt(down.position)
+                                        val clickRow = mouseRowAt(down.position)
+                                        terminalEmulator.dispatchMouseButton(
+                                            button = 0,
+                                            pressed = true,
+                                            motion = false,
+                                            col = clickCol,
+                                            row = clickRow,
+                                        )
+                                        terminalEmulator.dispatchMouseButton(
+                                            button = 0,
+                                            pressed = false,
+                                            motion = false,
+                                            col = clickCol,
+                                            row = clickRow,
+                                        )
                                     } else {
                                         fun performSingleTap() {
                                             // Check if tap is on a hyperlink
