@@ -27,7 +27,7 @@ this document tracks what remains for full parity.
 
 ## Milestone 1 — Robustness & daily-driver parity
 
-- [ ] **Foreground/background sessions**: keep SSH sessions alive when leaving the terminal
+- [x] **Foreground/background sessions**: keep SSH sessions alive when leaving the terminal
       (foreground service + notification actions + wake lock), multiple sessions/tabs.
 - [ ] **Import/export**: app backup/export of connections/identities (passphrase-protected),
       legacy JuiceSSH database/CloudSync backup import. Research the Sonelli `gojuice` repo
@@ -46,8 +46,8 @@ this document tracks what remains for full parity.
       settings, custom extra-key layout editor, right-Alt behaviour (Meta vs Esc),
       dynamic terminal font switch during session, emulator-type selection
       (xterm-256color / xterm / linux / vt100).
-- [ ] **Shortcuts/widget**: launcher shortcuts for frequent connections; Glance widget
-      (resizable frequently-used list).
+- [x] **Launcher shortcuts**: pinned home-screen shortcuts for connections and port forwards.
+- [ ] **Glance widget** (resizable frequently-used list).
 - [ ] **Bell/notifications**: terminal bell modes (vibrate/notification/off) per original.
 
 ## Milestone 2 — Ecosystem equivalents
@@ -66,8 +66,9 @@ this document tracks what remains for full parity.
 
 ## Milestone 3 — Quality, accessibility, release
 
-- [ ] Unit tests for repository serialization/encryption boundary, host-key policy,
-      port-forward mapping, snippet rendering; Compose UI tests for key flows.
+- [x] Unit tests for secret preservation, atomic/ordered persistence, host-key policy,
+      transcript trimming and handshake timeout pausing.
+- [ ] Unit tests for port-forward mapping and snippet rendering; Compose UI tests for key flows.
 - [ ] Instrumented tests on API 26/30/36/37 (phone + tablet).
 - [ ] Accessibility: TalkBack labels, keyboard navigation, font scaling, contrast audit.
 - [ ] Performance: terminal-heavy output benchmark, database/file persistence batching.
