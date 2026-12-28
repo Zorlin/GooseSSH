@@ -54,7 +54,8 @@ this document tracks what remains for full parity.
       behaviour, mouse input/clicks/drags/wheel/alternate-scroll, larger ribbon glyphs, bell
       modes done; terminal search, custom extra-key layout editor, dynamic terminal font
       switch during session, emulator-type selection still open.
-- [x] **Launcher shortcuts**: pinned home-screen shortcuts for connections and port forwards.
+- [x] **Launcher shortcuts**: pinned home-screen shortcuts for connections and port forwards,
+      keeping pinned tile labels/custom icons in sync after connection edits.
 - [x] **Glance widget** (resizable frequently-used list).
 - [x] **Bell/notifications**: terminal bell modes (vibrate/notification/off) per original.
 
