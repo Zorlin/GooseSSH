@@ -2,6 +2,8 @@ package com.goosessh.app
 
 import android.app.Application
 import com.goosessh.app.data.AppRepository
+import com.goosessh.app.data.BiometricKeyCipher
+import com.goosessh.app.data.BiometricUnlockCache
 import com.goosessh.app.sessions.SessionManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,12 +18,20 @@ class GooseApp : Application() {
     lateinit var sessions: SessionManager
         private set
 
+    lateinit var biometricCipher: BiometricKeyCipher
+        private set
+
+    lateinit var biometricUnlockCache: BiometricUnlockCache
+        private set
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
         super.onCreate()
         repository = AppRepository(this)
         sessions = SessionManager(this)
+        biometricCipher = BiometricKeyCipher()
+        biometricUnlockCache = BiometricUnlockCache()
         appScope.launch {
             runCatching { SshKeys.ensureEd25519Support() }
         }

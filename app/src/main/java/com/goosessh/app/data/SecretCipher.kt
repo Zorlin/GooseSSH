@@ -51,6 +51,7 @@ class SecretCipher : SecretCodec {
 
     override fun decrypt(value: String): Secret {
         if (value.isEmpty()) return Secret.Absent
+        if (value.startsWith("bio1:")) return Secret.BiometricLocked(value)
         if (!value.startsWith("enc1:")) return Secret.Available(value)
         return try {
             val parts = value.split(':', limit = 3)

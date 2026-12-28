@@ -9,6 +9,13 @@ enum class ConnectionProtocol(val label: String) {
     LOCAL("Local"),
 }
 
+enum class KeyAlgorithm(val label: String) {
+    ED25519("Ed25519"),
+    RSA_2048("RSA 2048"),
+    RSA_4096("RSA 4096"),
+    ECDSA_P256("ECDSA P-256"),
+}
+
 enum class PortForwardMode(val label: String) {
     LOCAL("Local"),
     REMOTE("Remote"),

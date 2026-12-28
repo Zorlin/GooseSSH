@@ -199,10 +199,10 @@ class AppRepository internal constructor(
 
     // ---- Session helpers ----
 
-    fun sessionSpecFor(connectionId: String): SessionSpec? {
+    fun sessionSpecFor(connectionId: String, unlockedPrivateKey: String? = null): SessionSpec? {
         val snapshot = _state.value
         val connection = snapshot.connections.firstOrNull { it.id == connectionId } ?: return null
-        return buildSpec(connection, snapshot)
+        return buildSpec(connection, snapshot, unlockedPrivateKey)
     }
 
     fun quickSessionSpec(host: String, port: Int, username: String, password: String): SessionSpec =
@@ -233,9 +233,18 @@ class AppRepository internal constructor(
         )
     }
 
-    fun buildSpec(connection: ConnectionProfile, snapshot: AppState = _state.value): SessionSpec {
+    fun buildSpec(
+        connection: ConnectionProfile,
+        snapshot: AppState = _state.value,
+        unlockedPrivateKey: String? = null,
+    ): SessionSpec {
         val identity = snapshot.identities.firstOrNull { it.id == connection.identityId }
         val snippet = snapshot.snippets.firstOrNull { it.id == connection.runSnippetId }
+        val privateKeyValue = when (val key = identity?.privateKey) {
+            is Secret.Available -> key.value.ifEmpty { null }
+            is Secret.BiometricLocked -> unlockedPrivateKey
+            else -> null
+        }
         return SessionSpec(
             connectionId = connection.id,
             nickname = connection.displayName(),
@@ -243,7 +252,7 @@ class AppRepository internal constructor(
             port = connection.port,
             username = identity?.username.orEmpty(),
             password = identity?.passwordText?.ifEmpty { null },
-            privateKey = identity?.privateKeyText?.ifEmpty { null },
+            privateKey = privateKeyValue,
             passphrase = identity?.passphraseText?.ifEmpty { null },
             runSnippet = snippet?.content,
             backspaceMode = connection.backspaceMode,
@@ -255,12 +264,21 @@ class AppRepository internal constructor(
      * Generates a fresh Ed25519 keypair (with RSA-2048 fallback) and returns
      * (OpenSSH private key PEM, OpenSSH public key line).
      */
-    suspend fun generateKeyPair(): Pair<String, String> = withContext(Dispatchers.Default) {
-        SshKeys.ensureEd25519Support()
-        val pair = try {
-            KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
-        } catch (_: Exception) {
-            KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+    suspend fun generateKeyPair(algorithm: KeyAlgorithm = KeyAlgorithm.ED25519): Pair<String, String> = withContext(Dispatchers.Default) {
+        val pair = when (algorithm) {
+            KeyAlgorithm.ED25519 -> {
+                SshKeys.ensureEd25519Support()
+                try {
+                    KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+                } catch (_: Exception) {
+                    KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+                }
+            }
+            KeyAlgorithm.RSA_2048 -> KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+            KeyAlgorithm.RSA_4096 -> KeyPairGenerator.getInstance("RSA").apply { initialize(4096) }.generateKeyPair()
+            KeyAlgorithm.ECDSA_P256 -> KeyPairGenerator.getInstance("EC").apply {
+                initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+            }.generateKeyPair()
         }
         val privatePem = SshKeys.encodeOpenSshPrivateKey(pair)
         val publicKey = SshSigning.encodePublicKey(pair)
@@ -268,6 +286,90 @@ class AppRepository internal constructor(
             Base64.encodeToString(publicKey.publicKeyBlob, Base64.NO_WRAP)
         } goosessh"
         privatePem to publicLine
+    }
+
+    // ---- Encrypted backup ----
+
+    fun createEncryptedBackup(passphrase: String, unlockedPrivateKeys: Map<String, String>): String {
+        val snapshot = _state.value
+        val payload = serializeBackupPayload(snapshot, unlockedPrivateKeys)
+        return BackupCrypto.encrypt(passphrase.toCharArray(), payload)
+    }
+
+    fun restoreEncryptedBackup(passphrase: String, envelope: String) {
+        val payload = BackupCrypto.decrypt(passphrase.toCharArray(), envelope)
+        val restored = parseBackupPayload(payload)
+        synchronized(stateLock) {
+            _state.value = restored
+        }
+        persist(restored)
+    }
+
+    private fun serializeBackupPayload(state: AppState, unlockedPrivateKeys: Map<String, String>): String {
+        val root = JSONObject()
+        root.put("format", "goosessh-backup-state")
+        root.put("version", 1)
+        root.put("identities", JSONArray().apply {
+            state.identities.forEach { put(identityToBackupJson(it, unlockedPrivateKeys)) }
+        })
+        root.put("connections", JSONArray().apply { state.connections.forEach { put(connectionToJson(it)) } })
+        root.put("groups", JSONArray().apply { state.groups.forEach { put(groupToJson(it)) } })
+        root.put("snippets", JSONArray().apply { state.snippets.forEach { put(snippetToJson(it)) } })
+        root.put("portForwards", JSONArray().apply { state.portForwards.forEach { put(portForwardToJson(it)) } })
+        root.put("knownHosts", JSONArray().apply { state.knownHosts.forEach { put(hostKeyToJson(it)) } })
+        root.put("settings", settingsToJson(state.settings))
+        return root.toString(2)
+    }
+
+    private fun identityToBackupJson(identity: Identity, unlockedPrivateKeys: Map<String, String>): JSONObject {
+        fun exportSecret(secret: Secret, label: String, unlocked: String? = null): String = when (secret) {
+            Secret.Absent -> ""
+            is Secret.Available -> secret.value
+            is Secret.BiometricLocked -> unlocked
+                ?: error("Unlock the biometric-protected $label for ${identity.displayName()} before exporting")
+            is Secret.Unreadable -> error("The $label for ${identity.displayName()} could not be read; cannot back it up")
+        }
+        return JSONObject().apply {
+            put("id", identity.id)
+            put("nickname", identity.nickname)
+            put("username", identity.username)
+            put("password", exportSecret(identity.password, "password"))
+            put("privateKey", exportSecret(identity.privateKey, "private key", unlockedPrivateKeys[identity.id]))
+            put("passphrase", exportSecret(identity.passphrase, "passphrase"))
+            put("publicKey", identity.publicKey)
+        }
+    }
+
+    private fun parseBackupPayload(payload: String): AppState {
+        val root = JSONObject(payload)
+        if (root.optString("format") != "goosessh-backup-state" || root.optInt("version", -1) != 1) {
+            throw BackupFormatException("Unsupported backup payload")
+        }
+        return AppState(
+            identities = root.optJSONArray("identities").objects().map(::parseBackupIdentity),
+            connections = root.optJSONArray("connections").objects().map(::parseConnection),
+            groups = root.optJSONArray("groups").objects().map(::parseGroup),
+            snippets = root.optJSONArray("snippets").objects().map(::parseSnippet),
+            portForwards = root.optJSONArray("portForwards").objects().map(::parsePortForward),
+            knownHosts = root.optJSONArray("knownHosts").objects().map(::parseHostKey),
+            settings = root.optJSONObject("settings")?.let(::parseSettings) ?: AppSettings(),
+        )
+    }
+
+    private fun parseBackupIdentity(obj: JSONObject): Identity {
+        fun importSecret(key: String): Secret {
+            val value = obj.optString(key)
+            return if (value.isEmpty()) Secret.Absent else Secret.Available(value)
+        }
+        return Identity(
+            id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+            nickname = obj.optString("nickname"),
+            username = obj.optString("username"),
+            password = importSecret("password"),
+            privateKey = importSecret("privateKey"),
+            passphrase = importSecret("passphrase"),
+            publicKey = obj.optString("publicKey"),
+        )
     }
 
     // ---- Persistence ----
@@ -414,6 +516,7 @@ class AppRepository internal constructor(
     private fun encryptSecret(secret: Secret): String = when (secret) {
         Secret.Absent -> ""
         is Secret.Unreadable -> secret.ciphertext
+        is Secret.BiometricLocked -> secret.ciphertext
         is Secret.Available -> if (secret.value.isEmpty()) "" else cipher.encrypt(secret.value)
     }
 

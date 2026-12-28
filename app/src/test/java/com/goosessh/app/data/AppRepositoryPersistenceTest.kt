@@ -1,6 +1,8 @@
 package com.goosessh.app.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -38,6 +40,7 @@ class AppRepositoryPersistenceTest {
         override fun decrypt(value: String): Secret {
             if (failDecrypt) return Secret.Unreadable(value)
             if (value.isEmpty()) return Secret.Absent
+            if (value.startsWith("bio1:")) return Secret.BiometricLocked(value)
             if (!value.startsWith("enc1:")) return Secret.Available(value)
             val parts = value.split(':', limit = 3)
             if (parts.size != 3) return Secret.Unreadable(value)
@@ -294,6 +297,146 @@ class AppRepositoryPersistenceTest {
             assertEquals(null, emoji.iconColorArgb)
         } finally {
             scope2.cancel()
+        }
+    }
+
+    @Test
+    fun biometricLockedPrivateKeyRoundTripsAndNeedsOverrideForSession() {
+        val file = File(tempFolder.root, "state.json")
+        val scope1 = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope1)
+            repo.saveIdentity(
+                Identity(
+                    id = "bio-id",
+                    username = "alice",
+                    privateKey = Secret.BiometricLocked("bio1:iv:cipher"),
+                ),
+            )
+            repo.saveConnection(ConnectionProfile(id = "bio-conn", host = "example.com", identityId = "bio-id"))
+            runBlocking { repo.awaitPersistence() }
+        } finally {
+            scope1.cancel()
+        }
+
+        val scope2 = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope2)
+            assertEquals(
+                Secret.BiometricLocked("bio1:iv:cipher"),
+                repo.state.value.identities.single().privateKey,
+            )
+            assertEquals(null, repo.sessionSpecFor("bio-conn")?.privateKey)
+            assertEquals(
+                "UNLOCKED KEY",
+                repo.sessionSpecFor("bio-conn", unlockedPrivateKey = "UNLOCKED KEY")?.privateKey,
+            )
+            // Saving the identity again with blank replacement preserves the locked ciphertext.
+            val existing = repo.state.value.identities.single()
+            repo.saveIdentity(
+                existing.copy(privateKey = mergeEditedSecret(existing.privateKey, "")),
+            )
+            runBlocking { repo.awaitPersistence() }
+            val json = JSONObject(file.readText())
+            assertEquals(
+                "bio1:iv:cipher",
+                json.getJSONArray("identities").getJSONObject(0).getString("privateKey"),
+            )
+        } finally {
+            scope2.cancel()
+        }
+    }
+
+    @Test
+    fun encryptedBackupRoundTripRestoresSecretsAndMetadata() {
+        val file1 = File(tempFolder.root, "state1.json")
+        val file2 = File(tempFolder.root, "state2.json")
+        val scope1 = newScope()
+        val backup: String
+        try {
+            val repo = newRepository(file1, FakeSecretCodec(), scope1)
+            repo.saveIdentity(
+                Identity(
+                    id = "identity-1",
+                    nickname = "prod",
+                    username = "alice",
+                    password = Secret.Available("hunter2"),
+                    privateKey = Secret.Available("PRIVATE KEY PEM"),
+                    passphrase = Secret.Available("key-pass"),
+                ),
+            )
+            repo.saveConnection(
+                ConnectionProfile(
+                    id = "conn-1",
+                    nickname = "web",
+                    host = "web.example.com",
+                    port = 2222,
+                    identityId = "identity-1",
+                    iconKind = "builtin",
+                    iconValue = "server",
+                    iconColorArgb = 0xFF57AB5A,
+                    allowRemoteClipboard = true,
+                ),
+            )
+            repo.saveSnippet(Snippet(id = "snip-1", nickname = "hello", content = "echo {{host}}"))
+            repo.savePortForward(
+                PortForward(id = "pf-1", name = "web", connectionId = "conn-1", localPort = 8080),
+            )
+            repo.saveSettings(repo.state.value.settings.copy(bellMode = 2, scrollbackLines = 10_000))
+            runBlocking { repo.awaitPersistence() }
+            backup = repo.createEncryptedBackup("backup-pass", emptyMap())
+        } finally {
+            scope1.cancel()
+        }
+
+        val scope2 = newScope()
+        try {
+            val repo = newRepository(file2, FakeSecretCodec(), scope2)
+            repo.restoreEncryptedBackup("backup-pass", backup)
+            runBlocking { repo.awaitPersistence() }
+            val state = repo.state.value
+            val identity = state.identities.single()
+            assertEquals(Secret.Available("hunter2"), identity.password)
+            assertEquals(Secret.Available("PRIVATE KEY PEM"), identity.privateKey)
+            assertEquals(Secret.Available("key-pass"), identity.passphrase)
+            val connection = state.connections.single()
+            assertEquals("web", connection.nickname)
+            assertEquals("builtin", connection.iconKind)
+            assertEquals(0xFF57AB5A, connection.iconColorArgb)
+            assertEquals(true, connection.allowRemoteClipboard)
+            assertEquals("echo {{host}}", state.snippets.single().content)
+            assertEquals(8080, state.portForwards.single().localPort)
+            assertEquals(2, state.settings.bellMode)
+            assertEquals(10_000, state.settings.scrollbackLines)
+        } finally {
+            scope2.cancel()
+        }
+    }
+
+    @Test
+    fun encryptedBackupRequiresUnlockForBiometricLockedKey() {
+        val file = File(tempFolder.root, "state.json")
+        val scope = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope)
+            repo.saveIdentity(
+                Identity(
+                    id = "bio-id",
+                    username = "alice",
+                    privateKey = Secret.BiometricLocked("bio1:iv:cipher"),
+                ),
+            )
+            try {
+                repo.createEncryptedBackup("backup-pass", emptyMap())
+                fail("Expected locked key backup to require unlock")
+            } catch (_: IllegalStateException) {
+                // expected
+            }
+            val backup = repo.createEncryptedBackup("backup-pass", mapOf("bio-id" to "PLAINTEXT KEY"))
+            repo.restoreEncryptedBackup("backup-pass", backup)
+            assertEquals(Secret.Available("PLAINTEXT KEY"), repo.state.value.identities.single().privateKey)
+        } finally {
+            scope.cancel()
         }
     }
 
