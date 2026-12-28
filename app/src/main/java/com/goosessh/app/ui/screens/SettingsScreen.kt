@@ -48,7 +48,6 @@ import com.goosessh.app.GooseApp
 import com.goosessh.app.data.AppRepository
 import com.goosessh.app.data.BiometricAuth
 import com.goosessh.app.data.BiometricPromptResult
-import com.goosessh.app.data.BiometricUnlockDuration
 import com.goosessh.app.data.Secret
 import com.goosessh.app.ui.components.BackupPassphraseDialog
 import com.goosessh.app.ui.components.ConfirmDialog
@@ -172,19 +171,9 @@ fun SettingsScreen(
                     val hostActivity = fragmentActivity
                         ?: error("Biometric unlock is unavailable in this context")
                     for (identity in lockedIdentities) {
-                        val cached = app.biometricUnlockCache.get(identity.id)
-                        if (cached != null) {
-                            unlockedKeys[identity.id] = cached
-                            continue
-                        }
                         val ciphertext = (identity.privateKey as Secret.BiometricLocked).ciphertext
                         val plaintext = app.biometricCipher.decrypt(hostActivity, ciphertext).getOrThrow()
                         unlockedKeys[identity.id] = plaintext
-                        app.biometricUnlockCache.put(
-                            identity.id,
-                            plaintext,
-                            BiometricUnlockDuration.FIFTEEN_MINUTES,
-                        )
                     }
                 }
                 withContext(Dispatchers.Default) {
@@ -572,7 +561,7 @@ fun SettingsScreen(
     if (showExportPassphrase) {
         BackupPassphraseDialog(
             title = "Export encrypted backup",
-            message = "Choose a passphrase to encrypt this backup. You will need it to restore it on any device.",
+            message = "Choose a passphrase to encrypt this backup. You will need it to restore it on any device. Biometric-protected keys will prompt for biometrics during export; device-bound keys are excluded because they cannot leave their hardware.",
             confirmLabel = "Export",
             requireConfirm = true,
             busy = backupBusy,

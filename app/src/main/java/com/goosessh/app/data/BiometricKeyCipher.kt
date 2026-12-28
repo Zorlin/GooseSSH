@@ -1,6 +1,7 @@
 package com.goosessh.app.data
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -33,7 +34,7 @@ class BiometricKeyCipher {
 
     suspend fun encrypt(activity: FragmentActivity, plaintext: String): Result<String> = runCatching {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(activity))
         val authed = authenticate(
             activity = activity,
             cipher = cipher,
@@ -53,7 +54,7 @@ class BiometricKeyCipher {
         val iv = Base64.decode(parts[1], Base64.NO_WRAP)
         val encrypted = Base64.decode(parts[2], Base64.NO_WRAP)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(activity), GCMParameterSpec(128, iv))
         val authed = authenticate(
             activity = activity,
             cipher = cipher,
@@ -112,9 +113,19 @@ class BiometricKeyCipher {
         }
     }
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKey(context: Context): SecretKey {
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val strongBoxAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+        if (strongBoxAvailable) {
+            val strongBoxKey = runCatching { generateKey(strongBox = true) }.getOrNull()
+            if (strongBoxKey != null) return strongBoxKey
+        }
+        return generateKey(strongBox = false)
+    }
+
+    private fun generateKey(strongBox: Boolean): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
         val builder = KeyGenParameterSpec.Builder(
             ALIAS,
@@ -125,6 +136,9 @@ class BiometricKeyCipher {
             .setKeySize(256)
             .setUserAuthenticationRequired(true)
             .setInvalidatedByBiometricEnrollment(true)
+        if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            builder.setIsStrongBoxBacked(true)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
         } else {

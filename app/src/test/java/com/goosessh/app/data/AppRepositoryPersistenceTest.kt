@@ -2,6 +2,7 @@ package com.goosessh.app.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -536,6 +537,66 @@ class AppRepositoryPersistenceTest {
             assertEquals(10_000, state.settings.scrollbackLines)
         } finally {
             scope2.cancel()
+        }
+    }
+
+    @Test
+    fun deviceBoundKeyRoundTripsButIsExcludedFromBackups() {
+        val file = File(tempFolder.root, "state.json")
+        val scope1 = newScope()
+        val backup: String
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope1)
+            repo.saveIdentity(
+                Identity(
+                    id = "device-id",
+                    username = "alice",
+                    password = Secret.Available("pw"),
+                    privateKey = Secret.DeviceBound("device-alias-1"),
+                    publicKey = "ecdsa-sha2-nistp256 AAAA goosessh-device",
+                ),
+            )
+            repo.saveConnection(
+                ConnectionProfile(id = "device-conn", host = "prod.example.com", identityId = "device-id"),
+            )
+            runBlocking { repo.awaitPersistence() }
+            val json = JSONObject(file.readText())
+            assertEquals(
+                "dev1:device-alias-1",
+                json.getJSONArray("identities").getJSONObject(0).getString("privateKey"),
+            )
+            backup = repo.createEncryptedBackup("backup-pass", emptyMap())
+        } finally {
+            scope1.cancel()
+        }
+
+        val scope2 = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope2)
+            val identity = repo.state.value.identities.single()
+            assertEquals(Secret.DeviceBound("device-alias-1"), identity.privateKey)
+            val spec = repo.sessionSpecFor("device-conn")
+            assertNull(spec?.privateKey)
+            assertEquals("device-alias-1", spec?.deviceBoundKeyAlias)
+            assertEquals(
+                "ecdsa-sha2-nistp256 AAAA goosessh-device",
+                identity.publicKey,
+            )
+        } finally {
+            scope2.cancel()
+        }
+
+        val restoredFile = File(tempFolder.root, "restored.json")
+        val scope3 = newScope()
+        try {
+            val repo = newRepository(restoredFile, FakeSecretCodec(), scope3)
+            repo.restoreEncryptedBackup("backup-pass", backup)
+            val restored = repo.state.value.identities.single()
+            assertEquals(Secret.Absent, restored.privateKey)
+            assertEquals(Secret.Available("pw"), restored.password)
+            assertEquals("ecdsa-sha2-nistp256 AAAA goosessh-device", restored.publicKey)
+        } finally {
+            scope3.cancel()
         }
     }
 

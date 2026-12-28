@@ -16,6 +16,12 @@ enum class KeyAlgorithm(val label: String) {
     ECDSA_P256("ECDSA P-256"),
 }
 
+enum class KeyProtectionLevel(val label: String) {
+    STANDARD("Standard (exportable)"),
+    BIOMETRIC("Biometric protected"),
+    DEVICE_BOUND("Device bound (non-exportable)"),
+}
+
 enum class PortForwardMode(val label: String) {
     LOCAL("Local"),
     REMOTE("Remote"),
@@ -145,6 +151,7 @@ data class SessionSpec(
     val password: String? = null,
     val privateKey: String? = null,
     val passphrase: String? = null,
+    val deviceBoundKeyAlias: String? = null,
     val runSnippet: String? = null,
     val backspaceMode: Int = 0,
     val allowRemoteClipboard: Boolean = false,

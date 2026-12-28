@@ -19,6 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.goosessh.app.R
 import com.goosessh.app.data.AppRepository
+import com.goosessh.app.data.DeviceBoundKeyManager
 import com.goosessh.app.data.HostKeyRecord
 import com.goosessh.app.data.PortForward
 import com.goosessh.app.data.PortForwardMode
@@ -499,6 +500,13 @@ class TerminalSession(
         val user = spec.username
         var last: AuthResult? = null
 
+        val deviceBoundAlias = spec.deviceBoundKeyAlias
+        if (!deviceBoundAlias.isNullOrBlank()) {
+            return runCatching {
+                authenticateWithDeviceBoundKey(ssh, user, deviceBoundAlias)
+            }.getOrElse { AuthResult.Error(it.message ?: "Device-bound key authentication failed", it) }
+        }
+
         val privateKey = spec.privateKey
         if (!privateKey.isNullOrBlank()) {
             var passphrase = spec.passphrase
@@ -570,6 +578,50 @@ class TerminalSession(
         }
 
         return last ?: AuthResult.Error("No supported authentication method available")
+    }
+
+    private suspend fun authenticateWithDeviceBoundKey(
+        ssh: SshClient,
+        user: String,
+        alias: String,
+    ): AuthResult {
+        val keyManager = DeviceBoundKeyManager(appContext)
+        val publicKey = keyManager.authPublicKey(alias)
+        return ssh.authenticate(
+            user,
+            object : AuthHandler {
+                override suspend fun onPublicKeysNeeded(): List<AuthPublicKey> = listOf(publicKey)
+
+                override suspend fun onSignatureRequest(
+                    key: AuthPublicKey,
+                    dataToSign: ByteArray,
+                ): ByteArray? = keyManager.sign(alias, key.algorithmName, dataToSign)
+
+                override suspend fun onKeyboardInteractivePrompt(
+                    name: String,
+                    instruction: String,
+                    prompts: List<KeyboardInteractiveCallback.Prompt>,
+                ): List<String>? {
+                    val fields = prompts.map { prompt -> InputField(prompt.text, secret = !prompt.echo) }
+                    val message = listOf(name, instruction).filter { it.isNotBlank() }.joinToString("\n")
+                    return promptFields(
+                        title = "Authentication",
+                        message = message.ifBlank { "Server requested additional information" },
+                        fields = fields,
+                    ) ?: emptyList()
+                }
+
+                override suspend fun onPasswordNeeded(): String? {
+                    val saved = spec.password
+                    if (!saved.isNullOrEmpty()) return saved
+                    return promptFields(
+                        title = "Password",
+                        message = "Enter the SSH password for $user@${spec.host}",
+                        fields = listOf(InputField("Password", secret = true)),
+                    )?.firstOrNull()
+                }
+            },
+        )
     }
 
     private suspend fun promptFields(title: String, message: String, fields: List<InputField>): List<String>? {

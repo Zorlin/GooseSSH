@@ -49,8 +49,13 @@ this document tracks what remains for full parity.
       (revisit Sonelli `mosh`/`android-bash` build scripts or compatible modern client).
 - [x] **Identity/key management**: RSA/ECDSA/Ed25519 key type choice, import from OpenSSH
       private key files, encrypted-key passphrase prompt, private-key copy/share with
-      confirmation (blocked for biometric-locked keys), per-host known-host management,
-      and optional biometric-locked generated keys with unlock caching.
+      confirmation (blocked for protected keys), per-host known-host management, and per-key
+      protection levels with identity-card badges: **Biometric protected** (lock an existing,
+      imported, or generated key at any time with a hardware/biometric-bound Keystore wrapper,
+      biometric prompt on use, backup export prompts biometrics) and **Device bound**
+      (non-exportable Android Keystore hardware key using StrongBox for ECDSA where available
+      and TEE for RSA; SSH signing happens inside secure hardware via sshlib `AuthHandler`;
+      excluded from backups).
 - [ ] **Terminal polish**: URL click/hyperlink handling, scrollback settings, right-Alt
       behaviour, mouse input/clicks/drags/wheel/alternate-scroll, larger ribbon glyphs, bell
       modes done; terminal search, custom extra-key layout editor, dynamic terminal font
@@ -79,7 +84,8 @@ this document tracks what remains for full parity.
 - [x] Unit tests for secret preservation, atomic/ordered persistence, host-key policy,
       transcript trimming and handshake timeout pausing.
 - [x] Unit tests for port-forward model, snippet template rendering, icon metadata, backup crypto,
-      biometric unlock cache, app lock policy, snippet rendering and mouse/scroll helpers.
+      biometric unlock cache, app lock policy, snippet rendering, mouse/scroll helpers,
+      device-bound SSH public-key/signature encoding, and device-bound backup exclusion.
 - [ ] Compose UI tests for key flows.
 - [ ] Instrumented tests on API 26/30/36/37 (phone + tablet).
 - [ ] Accessibility: TalkBack labels, keyboard navigation, font scaling, contrast audit.
