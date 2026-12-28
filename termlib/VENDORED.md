@@ -36,8 +36,10 @@ are likewise from the 0.5.1 AAR/sources archive, with the local patches below.
   mouse reporting, so TUIs with their own scrollback scroll without disturbing primary-screen
   scrollback.
 - `MouseReportingTracker.kt` / `WheelScrollAccumulator.kt` / `TerminalEmulator.kt`: track
-  DECSET mouse modes and SGR encoding, and forward alternate-screen touch swipes as mouse
-  wheel events (with drag-distance accumulation and velocity-based fling) to mouse-aware
-  TUIs such as OpenCode.
+  DECSET mouse modes and SGR encoding, and forward alternate-screen touch taps/drags as
+  mouse clicks/drags and vertical swipes as mouse wheel events (with drag-distance
+  accumulation and velocity-based fling) to mouse-aware TUIs such as OpenCode.
+- `Terminal.kt`: extracted accessibility/selection/IME overlay layers to keep the
+  `TerminalWithAccessibility` method under ART's instruction warning threshold.
 
 See [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) for licence details.

@@ -29,26 +29,31 @@ this document tracks what remains for full parity.
 
 - [x] **Foreground/background sessions**: keep SSH sessions alive when leaving the terminal
       (foreground service + notification actions + wake lock), multiple sessions/tabs.
-- [ ] **Import/export**: app backup/export of connections/identities (passphrase-protected),
-      legacy JuiceSSH database/CloudSync backup import. Research the Sonelli `gojuice` repo
-      and old SQLCipher/OrmLite schema (`res/raw/ormlite_config.txt` in the original APK)
-      before implementing.
-- [ ] **App security lock**: PIN + biometric unlock, auto-lock timeout, lockout counter,
+- [x] **Export/import**: passphrase-encrypted full backup of connections, identities, snippets,
+      port forwards, known hosts, settings and icons (PBKDF2-HMAC-SHA256 + AES-256-GCM);
+      biometric-locked keys require unlock to export.
+- Legacy JuiceSSH database/CloudSync import intentionally dropped — the old cloud is dead.
+- [x] **App security lock**: PIN + biometric unlock, auto-lock timeout, lockout counter,
       hide terminal content in recents (`FLAG_SECURE` option).
-- [ ] **Port-forward live UI**: per-session status, bind failures surfaced in terminal,
-      start/stop while connected, open-in-browser action, device proxy helper.
+- [ ] **Port-forward UX**: bind/start failure notices and open-in-browser done; per-session
+      live status, start/stop while connected, device proxy helper still open.
+- [x] **Terminal mouse input**: alternate-screen clicks, horizontal drags, velocity-sensitive
+      wheel fling; PageUp/PageDown fallback; primary-screen local scrollback preserved.
+- [x] **Custom connection icons**: built-in infra/network/device icon set, emoji, uploaded
+      image or single-colour SVG, and colour tinting, persisted locally and in backups.
 - [ ] **Protocols**: Telnet (legitimate modern lib), local shell where allowed, Mosh
       (revisit Sonelli `mosh`/`android-bash` build scripts or compatible modern client).
-- [ ] **Identity/key management**: RSA/ECDSA/Ed25519 key type choice, import from OpenSSH
-      public/private pairs, encrypted-key passphrase prompt + remember-for-session,
-      export public/private key with confirmation, known-hosts list with per-host delete.
-- [ ] **Terminal polish**: URL click / hyperlink handling, terminal search, scrollback
-      settings, custom extra-key layout editor, right-Alt behaviour (Meta vs Esc),
-      dynamic terminal font switch during session, emulator-type selection
-      (xterm-256color / xterm / linux / vt100).
+- [x] **Identity/key management**: RSA/ECDSA/Ed25519 key type choice, import from OpenSSH
+      private key files, encrypted-key passphrase prompt, private-key copy/share with
+      confirmation (blocked for biometric-locked keys), per-host known-host management,
+      and optional biometric-locked generated keys with unlock caching.
+- [ ] **Terminal polish**: URL click/hyperlink handling, scrollback settings, right-Alt
+      behaviour, mouse input/clicks/drags/wheel/alternate-scroll, larger ribbon glyphs, bell
+      modes done; terminal search, custom extra-key layout editor, dynamic terminal font
+      switch during session, emulator-type selection still open.
 - [x] **Launcher shortcuts**: pinned home-screen shortcuts for connections and port forwards.
-- [ ] **Glance widget** (resizable frequently-used list).
-- [ ] **Bell/notifications**: terminal bell modes (vibrate/notification/off) per original.
+- [x] **Glance widget** (resizable frequently-used list).
+- [x] **Bell/notifications**: terminal bell modes (vibrate/notification/off) per original.
 
 ## Milestone 2 — Ecosystem equivalents
 
@@ -60,15 +65,17 @@ this document tracks what remains for full parity.
 - [ ] **Plugin/extension story**: document intent API or JS/AIDL extension contract only if
       there is demand; do not recreate dead plugin store.
 - [ ] **EC2/cloud inventory import**: optional AWS read-only import if still wanted.
-- [ ] **Terminal transcript save/share** to Storage Access Framework.
-- [ ] **Command snippets**: snippet variables/templating, quick-run from a dedicated terminal
+- [x] **Terminal transcript save/share** to Storage Access Framework.
+- [x] **Command snippets**: snippet variables/templating, quick-run from a dedicated terminal
       action, history-backed "save selected text as snippet".
 
 ## Milestone 3 — Quality, accessibility, release
 
 - [x] Unit tests for secret preservation, atomic/ordered persistence, host-key policy,
       transcript trimming and handshake timeout pausing.
-- [ ] Unit tests for port-forward mapping and snippet rendering; Compose UI tests for key flows.
+- [x] Unit tests for port-forward model, snippet template rendering, icon metadata, backup crypto,
+      biometric unlock cache, app lock policy, snippet rendering and mouse/scroll helpers.
+- [ ] Compose UI tests for key flows.
 - [ ] Instrumented tests on API 26/30/36/37 (phone + tablet).
 - [ ] Accessibility: TalkBack labels, keyboard navigation, font scaling, contrast audit.
 - [ ] Performance: terminal-heavy output benchmark, database/file persistence batching.
@@ -90,3 +97,4 @@ this document tracks what remains for full parity.
 - Original address-book tabs included Port Forwards; our Port Forwards tab matches that.
 - Original security lock used a numeric PIN with lockout; not yet rebuilt.
 - Original Mosh/Telnet/Local connection types remain enum placeholders in the model.
+- Legacy JuiceSSH database/CloudSync import is intentionally dropped; old cloud services are dead.
