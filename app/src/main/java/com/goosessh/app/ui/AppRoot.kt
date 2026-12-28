@@ -42,7 +42,7 @@ import kotlinx.coroutines.launch
 
 private sealed interface Screen {
     data object Home : Screen
-    data class AddressBook(val initialTab: Int = 1) : Screen
+    data class AddressBook(val initialTab: Int = 0) : Screen
     data class ConnectionEditor(val connectionId: String?) : Screen
     data class IdentityEditor(val identityId: String?) : Screen
     data object Snippets : Screen
@@ -218,7 +218,7 @@ fun AppRoot(
                 when {
                     connection == null -> {
                         Toast.makeText(context, "Connection not found", Toast.LENGTH_SHORT).show()
-                        push(Screen.AddressBook(initialTab = 1))
+                        push(Screen.AddressBook(initialTab = 0))
                     }
                     connection.host.isBlank() -> push(Screen.ConnectionEditor(connection.id))
                     else -> requestOpenConnection(connection.id, launchedFromShortcut = true)
@@ -229,7 +229,7 @@ fun AppRoot(
                 val forward = repository.state.value.portForwards.firstOrNull { it.id == target.id }
                 if (forward == null) {
                     Toast.makeText(context, "Port forward not found", Toast.LENGTH_SHORT).show()
-                    push(Screen.AddressBook(initialTab = 0))
+                    push(Screen.AddressBook(initialTab = 2))
                 } else {
                     repository.setPortForwardEnabled(forward.id, true)
                     val connection = repository.state.value.connections
@@ -241,7 +241,7 @@ fun AppRoot(
                                 "Connection for this port forward no longer exists",
                                 Toast.LENGTH_SHORT,
                             ).show()
-                            push(Screen.AddressBook(initialTab = 0))
+                            push(Screen.AddressBook(initialTab = 2))
                         }
                         connection.host.isBlank() -> {
                             Toast.makeText(
@@ -270,12 +270,12 @@ fun AppRoot(
     when (val screen = backStack.last()) {
         Screen.Home -> HomeScreen(
             repository = repository,
-            onOpenConnections = { push(Screen.AddressBook(initialTab = 1)) },
+            onOpenConnections = { push(Screen.AddressBook(initialTab = 0)) },
             onOpenTerminal = { spec -> push(Screen.Terminal(spec)) },
             onOpenActiveSession = { spec -> openActiveSession(spec) },
             onOpenConnection = { id -> requestOpenConnection(id) },
             onOpenSnippets = { push(Screen.Snippets) },
-            onOpenPortForwards = { push(Screen.AddressBook(initialTab = 0)) },
+            onOpenPortForwards = { push(Screen.AddressBook(initialTab = 2)) },
             onOpenSettings = { push(Screen.Settings) },
             onEditConnection = { id -> push(Screen.ConnectionEditor(id)) },
         )
@@ -289,7 +289,7 @@ fun AppRoot(
                 val topIndex = backStack.lastIndex
                 val top = backStack[topIndex]
                 if (top is Screen.AddressBook) {
-                    backStack[topIndex] = top.copy(initialTab = 1)
+                    backStack[topIndex] = top.copy(initialTab = 0)
                 }
                 push(Screen.ConnectionEditor(id))
             },
@@ -297,7 +297,7 @@ fun AppRoot(
                 val topIndex = backStack.lastIndex
                 val top = backStack[topIndex]
                 if (top is Screen.AddressBook) {
-                    backStack[topIndex] = top.copy(initialTab = 2)
+                    backStack[topIndex] = top.copy(initialTab = 1)
                 }
                 push(Screen.IdentityEditor(id))
             },
@@ -305,7 +305,7 @@ fun AppRoot(
                 val topIndex = backStack.lastIndex
                 val top = backStack[topIndex]
                 if (top is Screen.AddressBook) {
-                    backStack[topIndex] = top.copy(initialTab = 0)
+                    backStack[topIndex] = top.copy(initialTab = 2)
                 }
                 push(Screen.PortForwardEditor(id))
             },
@@ -371,7 +371,7 @@ fun AppRoot(
                         backStack.removeAt(backStack.lastIndex)
                     }
                     if (backStack.lastOrNull() !is Screen.AddressBook) {
-                        backStack.add(Screen.AddressBook(initialTab = 1))
+                        backStack.add(Screen.AddressBook(initialTab = 0))
                     }
                 }
             },
