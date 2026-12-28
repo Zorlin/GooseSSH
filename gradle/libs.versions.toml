@@ -15,6 +15,7 @@ junit = "4.13.2"
 json = "20240303"
 androidsvg = "1.4"
 biometric = "1.1.0"
+glance = "1.2.0"
 
 [libraries]
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
@@ -40,6 +41,7 @@ junit = { module = "junit:junit", version.ref = "junit" }
 json = { module = "org.json:json", version.ref = "json" }
 androidsvg = { module = "com.caverock:androidsvg-aar", version.ref = "androidsvg" }
 androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
+glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

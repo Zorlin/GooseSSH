@@ -70,6 +70,7 @@ dependencies {
     implementation(libs.slf4j.nop)
     implementation(libs.androidsvg)
     implementation(libs.androidx.biometric)
+    implementation(libs.glance.appwidget)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)

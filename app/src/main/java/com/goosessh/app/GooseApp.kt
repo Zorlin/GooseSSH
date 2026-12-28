@@ -6,6 +6,8 @@ import com.goosessh.app.data.AppRepository
 import com.goosessh.app.data.BiometricKeyCipher
 import com.goosessh.app.data.BiometricUnlockCache
 import com.goosessh.app.sessions.SessionManager
+import androidx.glance.appwidget.updateAll
+import com.goosessh.app.widget.GooseConnectionsWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,6 +41,11 @@ class GooseApp : Application() {
         appLock = AppLockManager()
         appScope.launch {
             runCatching { SshKeys.ensureEd25519Support() }
+        }
+        appScope.launch {
+            repository.state.collect {
+                runCatching { GooseConnectionsWidget().updateAll(this@GooseApp) }
+            }
         }
     }
 }
