@@ -38,6 +38,7 @@ data class HistoryRow(
 
 interface HistoryRawStore {
     fun insert(row: HistoryRow): Boolean
+    fun update(row: HistoryRow): Boolean
     fun allRows(): List<HistoryRow>
     fun clear()
 }
@@ -187,6 +188,24 @@ class HistoryRepository(
 
     fun clear() = store.clear()
 
+    fun sanitizeStored(): Int {
+        var changed = 0
+        for (row in store.allRows()) {
+            val command = when (val secret = codec.decrypt(row.commandCipher)) {
+                is Secret.Available -> secret.value
+                else -> continue
+            }
+            val redaction = SecretRedactor.redact(command)
+            if (redaction.command == command) continue
+            val updated = row.copy(
+                commandCipher = codec.encrypt(redaction.command),
+                redacted = row.redacted || redaction.redacted,
+            )
+            if (store.update(updated)) changed++
+        }
+        return changed
+    }
+
     fun sanitizePreview(): HistorySanitizePreview {
         var changed = 0
         val sanitized = all().map { record ->
@@ -231,6 +250,7 @@ class HistoryRepository(
             val record = parseRecord(obj)
             if (add(record)) imported++ else skipped++
         }
+        sanitizeStored()
         return HistoryImportResult(imported, skipped)
     }
 

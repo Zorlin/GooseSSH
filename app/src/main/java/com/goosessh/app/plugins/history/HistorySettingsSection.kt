@@ -118,7 +118,7 @@ fun HistorySettingsSection(plugin: HistoryPlugin) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Capture commands", style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        "Record command lines from authenticated sessions; secrets are redacted before saving.",
+                        "Record command lines from authenticated sessions only when the terminal echoes them; secrets are redacted before saving and existing history is swept automatically.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

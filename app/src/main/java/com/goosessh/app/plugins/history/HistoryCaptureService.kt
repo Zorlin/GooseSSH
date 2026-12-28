@@ -4,23 +4,33 @@ import com.goosessh.app.plugins.PluginSessionInfo
 
 /**
  * Per-session input/output-to-history pipeline. Capture is fail-closed before
- * authentication, suppresses recognised interactive secret prompts and echo-off
- * sessions, reconstructs local line editing, redacts secrets, and persists
- * completed commands with stable per-session ids.
+ * authentication, reconstructs local line editing, only records submitted lines
+ * whose input was echoed back by the remote terminal (so echo-disabled secret
+ * prompts are discarded even with unknown wording), redacts secrets, and
+ * persists completed commands with stable per-session ids.
  */
 class HistoryCaptureService(
     private val repository: HistoryRepository,
     val policy: CapturePolicy,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    private class PendingCommand(
+        val command: String,
+        val startedAt: Long,
+        val endedAt: Long,
+    )
+
     private class SessionState(
         val session: PluginSessionInfo,
         val editor: HistoryLineEditor = HistoryLineEditor(),
         var sequence: Long = 0L,
         var startedAt: Long? = null,
-        var outputTail: StringBuilder = StringBuilder(),
         var secretPromptActive: Boolean = false,
         var echoDisabled: Boolean = false,
+        var lineActive: Boolean = false,
+        val lineEcho: StringBuilder = StringBuilder(),
+        val pending: ArrayDeque<PendingCommand> = ArrayDeque(),
+        val verificationBuffer: StringBuilder = StringBuilder(),
     )
 
     private val sessions = mutableMapOf<String, SessionState>()
@@ -37,15 +47,16 @@ class HistoryCaptureService(
 
     fun onOutput(session: PluginSessionInfo, bytes: ByteArray) {
         val state = sessions[session.sessionId] ?: return
-        state.outputTail.append(String(bytes, Charsets.UTF_8))
-        if (state.outputTail.length > OUTPUT_TAIL_LIMIT) {
-            state.outputTail.delete(0, state.outputTail.length - OUTPUT_TAIL_LIMIT)
-        }
-        if (!state.secretPromptActive && looksLikeSecretPrompt(state.outputTail.toString())) {
-            state.secretPromptActive = true
-            policy.setInteractiveSecretPrompt(session.sessionId, true)
-            state.editor.reset()
-            state.startedAt = null
+        val text = String(bytes, Charsets.UTF_8)
+        if (state.pending.isNotEmpty()) {
+            state.verificationBuffer.append(text)
+            resolvePending(state)
+            if (state.pending.isEmpty() && state.verificationBuffer.isNotEmpty()) {
+                if (state.lineActive) state.lineEcho.append(state.verificationBuffer)
+                state.verificationBuffer.clear()
+            }
+        } else if (state.lineActive) {
+            state.lineEcho.append(text)
         }
     }
 
@@ -55,8 +66,7 @@ class HistoryCaptureService(
             if (bytes.any { it == 0x0D.toByte() || it == 0x0A.toByte() }) {
                 state.secretPromptActive = false
                 policy.setInteractiveSecretPrompt(session.sessionId, false)
-                state.editor.reset()
-                state.startedAt = null
+                resetLine(state)
             }
             return
         }
@@ -65,54 +75,26 @@ class HistoryCaptureService(
             if (commands.any { isEchoOnCommand(it) }) {
                 state.echoDisabled = false
                 policy.setEchoDisabled(session.sessionId, false)
-                state.editor.reset()
-                state.startedAt = null
+                resetLine(state)
             }
             return
         }
         if (!policy.isRecording(session)) {
-            state.editor.reset()
-            state.startedAt = null
+            resetLine(state)
             return
+        }
+        if (!state.lineActive) {
+            state.lineEcho.clear()
+            state.lineActive = true
         }
         if (state.editor.lineText.isEmpty()) {
             state.startedAt = clock()
         }
         val commands = state.editor.feed(bytes)
-        for (command in commands) {
-            val now = clock()
-            val redaction = SecretRedactor.redact(command)
-            val sequence = ++state.sequence
-            repository.add(
-                HistoryRecord(
-                    id = HistoryIds.stableId(session.sessionId, sequence),
-                    sessionId = session.sessionId,
-                    hostConnectionId = session.hostConnectionId,
-                    hostLabelNickname = session.hostNickname,
-                    command = redaction.command,
-                    cwd = null,
-                    exitCode = null,
-                    startedAt = state.startedAt ?: now,
-                    endedAt = now,
-                    source = HistorySource.TERMINAL,
-                    redacted = redaction.redacted,
-                ),
-            )
-            state.startedAt = null
-            val echoMode = sttyEchoMode(command)
-            if (echoMode == false) {
-                state.echoDisabled = true
-                policy.setEchoDisabled(session.sessionId, true)
-                state.editor.reset()
-                break
-            }
-            if (isReadSecretCommand(command)) {
-                state.secretPromptActive = true
-                policy.setInteractiveSecretPrompt(session.sessionId, true)
-                state.editor.reset()
-                break
-            }
+        if (commands.isNotEmpty()) {
+            queueCommands(state, commands)
         }
+        state.lineActive = state.editor.lineText.isNotEmpty()
     }
 
     fun setCaptureEnabled(enabled: Boolean) {
@@ -146,28 +128,105 @@ class HistoryCaptureService(
         if (active) resetDraft(sessionId)
     }
 
-    private fun resetDraft(sessionId: String) {
-        sessions[sessionId]?.let {
-            it.editor.reset()
-            it.startedAt = null
+    private fun queueCommands(state: SessionState, commands: List<String>) {
+        val now = clock()
+        if (state.pending.isEmpty()) {
+            state.verificationBuffer.clear()
+            state.verificationBuffer.append(state.lineEcho)
         }
+        state.lineEcho.clear()
+        for (command in commands) {
+            val startedAt = state.startedAt ?: now
+            state.pending.addLast(PendingCommand(command, startedAt, now))
+            state.startedAt = null
+            val echoMode = sttyEchoMode(command)
+            if (echoMode == false) {
+                state.echoDisabled = true
+                policy.setEchoDisabled(state.session.sessionId, true)
+                resetDraftFor(state)
+                break
+            }
+            if (isReadSecretCommand(command)) {
+                state.secretPromptActive = true
+                policy.setInteractiveSecretPrompt(state.session.sessionId, true)
+                resetDraftFor(state)
+                break
+            }
+        }
+    }
+
+    private fun resolvePending(state: SessionState) {
+        while (state.pending.isNotEmpty()) {
+            val newline = state.verificationBuffer.indexOf("\n")
+            if (newline < 0) break
+            val echoedLine = state.verificationBuffer.substring(0, newline)
+            state.verificationBuffer.delete(0, newline + 1)
+            val pending = state.pending.removeFirst()
+            if (wasEchoed(pending.command, echoedLine)) {
+                persist(state, pending)
+            }
+        }
+    }
+
+    private fun wasEchoed(command: String, echoedLine: String): Boolean {
+        val normalized = normalizeEchoLine(echoedLine).trimEnd()
+        if (normalized == command) return true
+        if (!normalized.endsWith(command)) return false
+        val boundary = normalized.getOrNull(normalized.length - command.length - 1) ?: return true
+        return boundary.isWhitespace() || boundary in "$#%>❯"
+    }
+
+    private fun normalizeEchoLine(raw: String): String {
+        var cleaned = ANSI_ESCAPE.replace(raw, "")
+        cleaned = OSC_ESCAPE.replace(cleaned, "")
+        val output = StringBuilder()
+        for (ch in cleaned) {
+            when (ch) {
+                '\b' -> if (output.isNotEmpty()) output.deleteCharAt(output.length - 1)
+                '\r', '\n' -> Unit
+                else -> if (ch == '\t' || ch.code >= 0x20) output.append(ch)
+            }
+        }
+        return output.toString()
+    }
+
+    private fun persist(state: SessionState, pending: PendingCommand) {
+        val redaction = SecretRedactor.redact(pending.command)
+        val sequence = ++state.sequence
+        repository.add(
+            HistoryRecord(
+                id = HistoryIds.stableId(state.session.sessionId, sequence),
+                sessionId = state.session.sessionId,
+                hostConnectionId = state.session.hostConnectionId,
+                hostLabelNickname = state.session.hostNickname,
+                command = redaction.command,
+                cwd = null,
+                exitCode = null,
+                startedAt = pending.startedAt,
+                endedAt = pending.endedAt,
+                source = HistorySource.TERMINAL,
+                redacted = redaction.redacted,
+            ),
+        )
+    }
+
+    private fun resetLine(state: SessionState) {
+        state.editor.reset()
+        state.startedAt = null
+        state.lineEcho.clear()
+        state.lineActive = false
+    }
+
+    private fun resetDraftFor(state: SessionState) {
+        resetLine(state)
+    }
+
+    private fun resetDraft(sessionId: String) {
+        sessions[sessionId]?.let(::resetLine)
     }
 
     private fun resetDrafts() {
-        sessions.values.forEach {
-            it.editor.reset()
-            it.startedAt = null
-        }
-    }
-
-    private fun looksLikeSecretPrompt(tail: String): Boolean {
-        val cleaned = ANSI_ESCAPE.replace(tail, "")
-        val lastLine = cleaned.substringAfterLast('\n').trim()
-        // Match any prompt line that mentions a secret word and ends with a colon.
-        // This catches variants such as "wings@ember's password:", "New password:",
-        // "Password for 'https://host':" and custom host prompts, not just a fixed
-        // phrase at the start of the line.
-        return lastLine.endsWith(":") && SECRET_WORD.containsMatchIn(lastLine)
+        sessions.values.forEach(::resetLine)
     }
 
     private fun sttyEchoMode(command: String): Boolean? {
@@ -189,8 +248,7 @@ class HistoryCaptureService(
     }
 
     private companion object {
-        const val OUTPUT_TAIL_LIMIT = 2048
         val ANSI_ESCAPE = Regex("\\u001B\\[[0-?]*[ -/]*[@-~]")
-        val SECRET_WORD = Regex("(?i)\\b(?:password|passphrase|pin|passcode)\\b")
+        val OSC_ESCAPE = Regex("\\u001B\\][^\\u0007]*(?:\\u0007|\\u001B\\\\)")
     }
 }
