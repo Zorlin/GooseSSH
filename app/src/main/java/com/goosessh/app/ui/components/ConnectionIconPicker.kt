@@ -199,7 +199,7 @@ fun ConnectionIconPickerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
+                    AppOutlinedTextField(
                         value = emoji,
                         onValueChange = { value ->
                             emoji = value

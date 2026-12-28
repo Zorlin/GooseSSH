@@ -1,5 +1,7 @@
 package com.goosessh.app.ui.screens
 
+import com.goosessh.app.ui.components.AppOutlinedTextField
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -101,7 +103,7 @@ fun PortForwardEditorScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SectionTitle("Port forward")
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("Name (optional)") },
@@ -126,7 +128,7 @@ fun PortForwardEditorScreen(
                 modifier = Modifier.fillMaxWidth(),
                 options = PortForwardMode.entries.map { m -> m.label to { mode = m } },
             )
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = localPort,
                 onValueChange = { input -> localPort = input.filter { it.isDigit() }.take(5) },
                 label = { Text(if (mode == PortForwardMode.LOCAL) "Local port" else "Remote port") },
@@ -135,14 +137,14 @@ fun PortForwardEditorScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             if (mode != PortForwardMode.DYNAMIC) {
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = remoteHost,
                     onValueChange = { remoteHost = it },
                     label = { Text("Destination host") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = remotePort,
                     onValueChange = { input -> remotePort = input.filter { it.isDigit() }.take(5) },
                     label = { Text("Destination port") },

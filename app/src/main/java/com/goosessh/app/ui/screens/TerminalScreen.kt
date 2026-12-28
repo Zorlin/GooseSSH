@@ -1,5 +1,7 @@
 package com.goosessh.app.ui.screens
 
+import com.goosessh.app.ui.components.AppOutlinedTextField
+
 import android.Manifest
 import android.app.Activity
 import android.content.ClipboardManager
@@ -179,6 +181,7 @@ fun TerminalScreen(
     val typeface = remember(settings.terminalFontId) {
         loadTerminalTypeface(appContext, settings.terminalFontId)
     }
+    val pluginUi by app.plugins.uiState.collectAsStateWithLifecycle()
     val sessionKey = sessionManager.keyFor(spec)
     var retryToken by remember(spec) { mutableStateOf(0) }
     val session = remember(spec, retryToken) {
@@ -904,6 +907,10 @@ fun TerminalScreen(
                         },
                         onToggleCtrl = { tracker.toggleCtrl() },
                         onToggleAlt = { tracker.toggleAlt() },
+                        pluginActions = pluginUi.terminalActions,
+                        onPluginAction = { registered ->
+                            app.plugins.invokeTerminalAction(registered.pluginId, registered.action.id)
+                        },
                     )
                 }
 
@@ -1025,6 +1032,10 @@ fun TerminalScreen(
                         },
                         onToggleCtrl = { tracker.toggleCtrl() },
                         onToggleAlt = { tracker.toggleAlt() },
+                        pluginActions = pluginUi.terminalActions,
+                        onPluginAction = { registered ->
+                            app.plugins.invokeTerminalAction(registered.pluginId, registered.action.id)
+                        },
                     )
                 }
             }
@@ -1184,7 +1195,7 @@ private fun SaveSnippetDialog(
         title = { Text("Save as snippet") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = nickname,
                     onValueChange = { nickname = it },
                     label = { Text("Nickname (optional)") },
@@ -1365,6 +1376,8 @@ private fun ExtraKeys(
     onChar: (Char) -> Unit,
     onToggleCtrl: () -> Unit,
     onToggleAlt: () -> Unit,
+    pluginActions: List<com.goosessh.app.plugins.RegisteredTerminalAction> = emptyList(),
+    onPluginAction: (com.goosessh.app.plugins.RegisteredTerminalAction) -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -1373,6 +1386,13 @@ private fun ExtraKeys(
             .padding(horizontal = 3.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (pluginActions.isNotEmpty() && !fnPage) {
+            KeyRow {
+                pluginActions.forEach { registered ->
+                    KeyButton(registered.action.label, false, foreground, onClick = { onPluginAction(registered) })
+                }
+            }
+        }
         if (!fnPage) {
             KeyRow {
                 // Mirrors the stock JuiceSSH 8-column row: the three symbol keys
@@ -1571,12 +1591,12 @@ private fun PromptField(
     value: String,
     onValueChange: (String) -> Unit,
 ) {
-    OutlinedTextField(
+    AppOutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(field.label.ifBlank { "Response" }) },
         singleLine = true,
-        visualTransformation = if (field.secret) PasswordVisualTransformation() else VisualTransformation.None,
+        masked = field.secret,
         modifier = Modifier.fillMaxWidth(),
     )
 }
