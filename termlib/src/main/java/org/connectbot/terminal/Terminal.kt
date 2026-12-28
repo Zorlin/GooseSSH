@@ -2122,25 +2122,22 @@ internal fun TerminalWithAccessibility(
                 }
             }
 
-            if (reviewAvailable) {
-                key(review) {
-                    AndroidView(
-                        factory = { context -> TerminalAccessibilityView(context, review).also { accessibilityView = it } },
-                        update = { view ->
-                            view.requestInitialFocus = accessibilityOptions.requestInitialFocus
-                            view.onMessage = { accessibilityMessage = TerminalAccessibilityMessage(it) }
-                            view.onSearch = { searchRequested = true }
-                            view.onCompose = if (keyboardEnabled) openCommandEditor else null
-                            view.onLink = currentOnHyperlinkClick
-                            view.visualColumn = { row, column -> textPaint.visualColumn(if (review.isReviewing) review.screenState else liveScreenState, row, column, baseCharWidth) }
-                            view.logicalColumn = { row, column -> textPaint.logicalColumn(if (review.isReviewing) review.screenState else liveScreenState, row, column, baseCharWidth) }
-                            view.autoDetectUrls = terminalEmulator.autoDetectUrls
-                            view.update(liveScreenState.snapshot, liveScreenState.scrollbackPosition, baseCharWidth, baseCharHeight)
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
+            AccessibilityReviewLayer(
+                reviewAvailable = reviewAvailable,
+                review = review,
+                accessibilityOptions = accessibilityOptions,
+                onAccessibilityView = { accessibilityView = it },
+                onMessage = { accessibilityMessage = it },
+                onSearchRequested = { searchRequested = true },
+                keyboardEnabled = keyboardEnabled,
+                openCommandEditor = openCommandEditor,
+                onHyperlinkClick = currentOnHyperlinkClick,
+                textPaint = textPaint,
+                liveScreenState = liveScreenState,
+                baseCharWidth = baseCharWidth,
+                baseCharHeight = baseCharHeight,
+                terminalEmulator = terminalEmulator,
+            )
         }
 
         if (reviewAvailable || commandEditor.isActive || searchRequested) {
@@ -2192,184 +2189,257 @@ internal fun TerminalWithAccessibility(
             )
         }
 
-        // Copy button (+ overflow menu) when text is selected
-        if (selectionManager.mode != SelectionMode.NONE &&
-            !selectionManager.isSelecting &&
-            !isDraggingHandle &&
-            selectionManager.phase == SelectionPhase.READY
-        ) {
-            val range = selectionManager.selectionRange
-            if (range != null) {
-                val endPosition = range.getEndPosition()
-                val buttonRowWidthPx = with(density) { (COPY_BUTTON_SIZE * 2 + 8.dp).toPx() }
-                val buttonHeightPx = with(density) { COPY_BUTTON_SIZE.toPx() }
+        SelectionActionMenu(
+            selectionManager = selectionManager,
+            screenState = screenState,
+            availableWidth = availableWidth,
+            availableHeight = availableHeight,
+            baseCharWidth = baseCharWidth,
+            baseCharHeight = baseCharHeight,
+            selectionController = selectionController,
+            onPasteRequest = onPasteRequest,
+        )
 
-                val buttonX = (endPosition.second * baseCharWidth)
-                    .coerceAtMost(availableWidth - buttonRowWidthPx)
-                    .coerceAtLeast(0f)
+        ImeInputLayer(
+            keyboardEnabled = keyboardEnabled,
+            keyboardHandler = keyboardHandler,
+            review = review,
+            accessibilityViewProvider = { accessibilityView },
+            onImeView = { imeInputView = it },
+            onPasteRequest = onPasteRequest,
+            focusRequester = focusRequester,
+        )
+    }
+}
 
-                // Try placing below the selection first
-                val handleHeightPx = with(density) { SELECTION_HANDLE_WIDTH.toPx() }
-                val marginPx = with(density) { 8.dp.toPx() }
-                val endViewportRow = (endPosition.first - screenState.visibleLineIndex(0))
-                    .coerceIn(0, screenState.snapshot.rows - 1)
-                var buttonY = (endViewportRow + 1) * baseCharHeight + handleHeightPx + marginPx
+@Composable
+private fun AccessibilityReviewLayer(
+    reviewAvailable: Boolean,
+    review: TerminalReviewSession,
+    accessibilityOptions: TerminalAccessibilityOptions,
+    onAccessibilityView: (TerminalAccessibilityView) -> Unit,
+    onMessage: (TerminalAccessibilityMessage?) -> Unit,
+    onSearchRequested: () -> Unit,
+    keyboardEnabled: Boolean,
+    openCommandEditor: () -> Unit,
+    onHyperlinkClick: (String) -> Unit,
+    textPaint: TerminalTextPaint,
+    liveScreenState: TerminalScreenState,
+    baseCharWidth: Float,
+    baseCharHeight: Float,
+    terminalEmulator: TerminalEmulatorImpl,
+) {
+    if (!reviewAvailable) return
+    key(review) {
+        AndroidView(
+            factory = { context -> TerminalAccessibilityView(context, review).also(onAccessibilityView) },
+            update = { view ->
+                view.requestInitialFocus = accessibilityOptions.requestInitialFocus
+                view.onMessage = { onMessage(TerminalAccessibilityMessage(it)) }
+                view.onSearch = onSearchRequested
+                view.onCompose = if (keyboardEnabled) openCommandEditor else null
+                view.onLink = onHyperlinkClick
+                view.visualColumn = { row, column ->
+                    textPaint.visualColumn(
+                        if (review.isReviewing) review.screenState else liveScreenState,
+                        row,
+                        column,
+                        baseCharWidth,
+                    )
+                }
+                view.logicalColumn = { row, column ->
+                    textPaint.logicalColumn(
+                        if (review.isReviewing) review.screenState else liveScreenState,
+                        row,
+                        column,
+                        baseCharWidth,
+                    )
+                }
+                view.autoDetectUrls = terminalEmulator.autoDetectUrls
+                view.update(liveScreenState.snapshot, liveScreenState.scrollbackPosition, baseCharWidth, baseCharHeight)
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
 
-                if (buttonY + buttonHeightPx > availableHeight) {
-                    // Doesn't fit below, place above the selection (clearing the handle if it's there)
-                    // Note: endPosition might have a handle pointing down, but if the selection is
-                    // short, we might be overlapping the start handle which points up.
-                    buttonY = endViewportRow * baseCharHeight - handleHeightPx - buttonHeightPx - marginPx
+@Composable
+private fun SelectionActionMenu(
+    selectionManager: SelectionManager,
+    screenState: TerminalScreenState,
+    availableWidth: Int,
+    availableHeight: Int,
+    baseCharWidth: Float,
+    baseCharHeight: Float,
+    selectionController: SelectionController,
+    onPasteRequest: (() -> Unit)?,
+) {
+    if (selectionManager.mode == SelectionMode.NONE ||
+        selectionManager.isSelecting ||
+        selectionManager.phase != SelectionPhase.READY
+    ) {
+        return
+    }
+    val range = selectionManager.selectionRange ?: return
+    val density = LocalDensity.current
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val endPosition = range.getEndPosition()
+    val buttonRowWidthPx = with(density) { (COPY_BUTTON_SIZE * 2 + 8.dp).toPx() }
+    val buttonHeightPx = with(density) { COPY_BUTTON_SIZE.toPx() }
+
+    val buttonX = (endPosition.second * baseCharWidth)
+        .coerceAtMost(availableWidth - buttonRowWidthPx)
+        .coerceAtLeast(0f)
+
+    val handleHeightPx = with(density) { SELECTION_HANDLE_WIDTH.toPx() }
+    val marginPx = with(density) { 8.dp.toPx() }
+    val endViewportRow = (endPosition.first - screenState.visibleLineIndex(0))
+        .coerceIn(0, screenState.snapshot.rows - 1)
+    var buttonY = (endViewportRow + 1) * baseCharHeight + handleHeightPx + marginPx
+
+    if (buttonY + buttonHeightPx > availableHeight) {
+        buttonY = endViewportRow * baseCharHeight - handleHeightPx - buttonHeightPx - marginPx
+    }
+
+    var overflowMenuExpanded by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier.offset(
+            x = with(density) { buttonX.toDp() },
+            y = with(density) { buttonY.coerceAtLeast(0f).toDp() },
+        ),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FloatingActionButton(
+                onClick = {
+                    val selectedText =
+                        selectionManager.getSelectedText(screenState.snapshot, screenState.scrollbackPosition)
+                    clipboardManager.setText(AnnotatedString(selectedText))
+                    selectionManager.clearSelection()
+                },
+                modifier = Modifier.size(COPY_BUTTON_SIZE),
+                containerColor = Color.White,
+                contentColor = Color.Black,
+            ) {
+                Text(stringResource(R.string.terminal_selection_copy), style = MaterialTheme.typography.labelSmall)
+            }
+
+            Box {
+                val moreOptionsLabel = stringResource(R.string.terminal_selection_more_options_description)
+                FloatingActionButton(
+                    onClick = { overflowMenuExpanded = true },
+                    modifier = Modifier
+                        .size(COPY_BUTTON_SIZE)
+                        .semantics {
+                            contentDescription = moreOptionsLabel
+                            role = Role.Button
+                        },
+                    containerColor = Color.White,
+                    contentColor = Color.Black,
+                ) {
+                    Text(stringResource(R.string.terminal_selection_more_options), style = MaterialTheme.typography.labelSmall)
                 }
 
-                val context = LocalContext.current
-                var overflowMenuExpanded by remember { mutableStateOf(false) }
-
-                Box(
-                    modifier = Modifier
-                        .offset(
-                            x = with(density) { buttonX.toDp() },
-                            y = with(density) { buttonY.coerceAtLeast(0f).toDp() },
-                        ),
+                DropdownMenu(
+                    expanded = overflowMenuExpanded,
+                    onDismissRequest = { overflowMenuExpanded = false },
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FloatingActionButton(
-                            onClick = {
-                                val selectedText =
-                                    selectionManager.getSelectedText(screenState.snapshot, screenState.scrollbackPosition)
-                                clipboardManager.setText(AnnotatedString(selectedText))
-                                selectionManager.clearSelection()
-                            },
-                            modifier = Modifier.size(COPY_BUTTON_SIZE),
-                            containerColor = Color.White,
-                            contentColor = Color.Black,
-                        ) {
-                            Text(stringResource(R.string.terminal_selection_copy), style = MaterialTheme.typography.labelSmall)
-                        }
-
-                        Box {
-                            val moreOptionsLabel = stringResource(R.string.terminal_selection_more_options_description)
-                            FloatingActionButton(
-                                onClick = {
-                                    overflowMenuExpanded = true
-                                },
-                                modifier = Modifier
-                                    .size(COPY_BUTTON_SIZE)
-                                    .semantics {
-                                        contentDescription = moreOptionsLabel
-                                        role = Role.Button
-                                    },
-                                containerColor = Color.White,
-                                contentColor = Color.Black,
-                            ) {
-                                Text(stringResource(R.string.terminal_selection_more_options), style = MaterialTheme.typography.labelSmall)
-                            }
-
-                            DropdownMenu(
-                                expanded = overflowMenuExpanded,
-                                onDismissRequest = {
-                                    overflowMenuExpanded = false
-                                },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.terminal_selection_select_all)) },
-                                    onClick = {
-                                        selectionController.selectAll()
-                                        overflowMenuExpanded = false
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.terminal_selection_select_all_visible)) },
-                                    onClick = {
-                                        selectionController.selectAllVisible()
-                                        overflowMenuExpanded = false
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.terminal_selection_share)) },
-                                    onClick = {
-                                        val selectedText = selectionManager.getSelectedText(
-                                            screenState.snapshot,
-                                            screenState.scrollbackPosition,
-                                        )
-                                        val intent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, selectedText)
-                                            if (context !is Activity) {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                        }
-                                        try {
-                                            context.startActivity(Intent.createChooser(intent, null))
-                                        } catch (_: ActivityNotFoundException) {
-                                            // No app available to handle the share intent; silently ignore
-                                        }
-                                        overflowMenuExpanded = false
-                                    },
-                                )
-                                if (onPasteRequest != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.terminal_selection_paste)) },
-                                        onClick = {
-                                            selectionManager.clearSelection()
-                                            onPasteRequest()
-                                            overflowMenuExpanded = false
-                                        },
-                                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.terminal_selection_select_all)) },
+                        onClick = {
+                            selectionController.selectAll()
+                            overflowMenuExpanded = false
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.terminal_selection_select_all_visible)) },
+                        onClick = {
+                            selectionController.selectAllVisible()
+                            overflowMenuExpanded = false
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.terminal_selection_share)) },
+                        onClick = {
+                            val selectedText = selectionManager.getSelectedText(
+                                screenState.snapshot,
+                                screenState.scrollbackPosition,
+                            )
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, selectedText)
+                                if (context !is Activity) {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
-                                DropdownMenuItem(
-                                    text = {
-                                        val modeLabel = when (selectionManager.mode) {
-                                            SelectionMode.CHARACTER -> stringResource(R.string.terminal_selection_mode_character)
-                                            SelectionMode.WORD -> stringResource(R.string.terminal_selection_mode_word)
-                                            else -> stringResource(R.string.terminal_selection_mode_line)
-                                        }
-                                        Text(modeLabel)
-                                    },
-                                    onClick = {
-                                        selectionController.toggleSelectionMode()
-                                        // Keep menu open for easy cycling
-                                    },
-                                )
                             }
+                            try {
+                                context.startActivity(Intent.createChooser(intent, null))
+                            } catch (_: ActivityNotFoundException) {
+                            }
+                            overflowMenuExpanded = false
+                        },
+                    )
+                    if (onPasteRequest != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.terminal_selection_paste)) },
+                            onClick = {
+                                selectionManager.clearSelection()
+                                onPasteRequest()
+                                overflowMenuExpanded = false
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            val modeLabel = when (selectionManager.mode) {
+                                SelectionMode.CHARACTER -> stringResource(R.string.terminal_selection_mode_character)
+                                SelectionMode.WORD -> stringResource(R.string.terminal_selection_mode_word)
+                                else -> stringResource(R.string.terminal_selection_mode_line)
+                            }
+                            Text(modeLabel)
+                        },
+                        onClick = { selectionController.toggleSelectionMode() },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImeInputLayer(
+    keyboardEnabled: Boolean,
+    keyboardHandler: KeyboardHandler,
+    review: TerminalReviewSession,
+    accessibilityViewProvider: () -> TerminalAccessibilityView?,
+    onImeView: (ImeInputView) -> Unit,
+    onPasteRequest: (() -> Unit)?,
+    focusRequester: FocusRequester,
+) {
+    if (!keyboardEnabled) return
+    key(keyboardHandler, review) {
+        AndroidView(
+            factory = { context ->
+                ImeInputView(context, keyboardHandler).apply {
+                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    setOnKeyListener { _, _, event ->
+                        if (review.isReviewing) {
+                            accessibilityViewProvider()?.reviewKey(event)
+                            true
+                        } else {
+                            handleRawKeyEvent(event)
                         }
                     }
+                    onImeView(this)
                 }
-            }
-        }
-
-        // Hidden AndroidView with custom InputConnection for IME (software keyboard) input
-        // This provides proper backspace, enter key, and keyboard type handling
-        // Must have non-zero size for Android to accept IME focus
-        if (keyboardEnabled) {
-            key(keyboardHandler, review) {
-                AndroidView(
-                    factory = { context ->
-                        ImeInputView(context, keyboardHandler).apply {
-                            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                            // Set up key event handling
-                            setOnKeyListener { _, _, event ->
-                                if (review.isReviewing) {
-                                    accessibilityView?.reviewKey(event)
-                                    true
-                                } else {
-                                    handleRawKeyEvent(event)
-                                }
-                            }
-                            // Store reference for IME control
-                            imeInputView = this
-                        }
-                    },
-                    update = { view ->
-                        view.onPasteRequest = onPasteRequest
-                    },
-                    modifier = Modifier
-                        .size(1.dp)
-                        .focusable()
-                        .focusRequester(focusRequester),
-                )
-            }
-        }
+            },
+            update = { view -> view.onPasteRequest = onPasteRequest },
+            modifier = Modifier
+                .size(1.dp)
+                .focusable()
+                .focusRequester(focusRequester),
+        )
     }
 }
 
