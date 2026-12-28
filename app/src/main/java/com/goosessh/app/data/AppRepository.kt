@@ -240,9 +240,14 @@ class AppRepository internal constructor(
     ): SessionSpec {
         val identity = snapshot.identities.firstOrNull { it.id == connection.identityId }
         val snippet = snapshot.snippets.firstOrNull { it.id == connection.runSnippetId }
+        var deviceBoundKeyAlias: String? = null
         val privateKeyValue = when (val key = identity?.privateKey) {
             is Secret.Available -> key.value.ifEmpty { null }
             is Secret.BiometricLocked -> unlockedPrivateKey
+            is Secret.DeviceBound -> {
+                deviceBoundKeyAlias = key.alias
+                null
+            }
             else -> null
         }
         return SessionSpec(
@@ -254,6 +259,7 @@ class AppRepository internal constructor(
             password = identity?.passwordText?.ifEmpty { null },
             privateKey = privateKeyValue,
             passphrase = identity?.passphraseText?.ifEmpty { null },
+            deviceBoundKeyAlias = deviceBoundKeyAlias,
             runSnippet = snippet?.content,
             backspaceMode = connection.backspaceMode,
             allowRemoteClipboard = connection.allowRemoteClipboard,
@@ -327,6 +333,7 @@ class AppRepository internal constructor(
             is Secret.Available -> secret.value
             is Secret.BiometricLocked -> unlocked
                 ?: error("Unlock the biometric-protected $label for ${identity.displayName()} before exporting")
+            is Secret.DeviceBound -> ""
             is Secret.Unreadable -> error("The $label for ${identity.displayName()} could not be read; cannot back it up")
         }
         return JSONObject().apply {
@@ -517,11 +524,13 @@ class AppRepository internal constructor(
         Secret.Absent -> ""
         is Secret.Unreadable -> secret.ciphertext
         is Secret.BiometricLocked -> secret.ciphertext
+        is Secret.DeviceBound -> "dev1:${secret.alias}"
         is Secret.Available -> if (secret.value.isEmpty()) "" else cipher.encrypt(secret.value)
     }
 
     private fun decryptSecret(value: String): Secret {
         if (value.isEmpty()) return Secret.Absent
+        if (value.startsWith("dev1:")) return Secret.DeviceBound(value.removePrefix("dev1:"))
         return runCatching { cipher.decrypt(value) }.getOrElse { Secret.Unreadable(value) }
     }
 

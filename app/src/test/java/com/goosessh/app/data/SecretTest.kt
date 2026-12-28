@@ -1,6 +1,8 @@
 package com.goosessh.app.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SecretTest {
@@ -40,5 +42,16 @@ class SecretTest {
         val locked = Secret.BiometricLocked("bio1:iv:ct")
         assertEquals(locked, mergeEditedSecret(locked, ""))
         assertEquals(Secret.Available("replacement"), mergeEditedSecret(locked, "replacement"))
+    }
+
+    @Test
+    fun deviceBoundKeyHelpers() {
+        val bound = Secret.DeviceBound("device-alias")
+        assertEquals("", bound.plaintext)
+        assertTrue(bound.isConfigured)
+        assertTrue(bound.isDeviceBound)
+        assertFalse(bound.isBiometricLocked)
+        assertEquals(bound, mergeEditedSecret(bound, ""))
+        assertEquals(Secret.Available("replacement"), mergeEditedSecret(bound, "replacement"))
     }
 }

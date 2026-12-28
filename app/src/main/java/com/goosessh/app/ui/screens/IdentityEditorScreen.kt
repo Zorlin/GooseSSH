@@ -2,12 +2,10 @@ package com.goosessh.app.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,7 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,8 +45,10 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.goosessh.app.GooseApp
 import com.goosessh.app.data.AppRepository
+import com.goosessh.app.data.BiometricAuth
 import com.goosessh.app.data.Identity
 import com.goosessh.app.data.KeyAlgorithm
+import com.goosessh.app.data.KeyProtectionLevel
 import com.goosessh.app.data.Secret
 import com.goosessh.app.data.isBiometricLocked
 import com.goosessh.app.data.isUnreadable
@@ -58,7 +57,10 @@ import com.goosessh.app.ui.components.DropdownSelector
 import com.goosessh.app.ui.components.GooseTopBar
 import com.goosessh.app.ui.components.SecretTextField
 import com.goosessh.app.ui.components.SectionTitle
+import com.goosessh.app.ui.components.rememberBiometricAvailable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun IdentityEditorScreen(
@@ -82,13 +84,18 @@ fun IdentityEditorScreen(
     val context = LocalContext.current
     val app = context.applicationContext as GooseApp
     val activity = context as? FragmentActivity
-    val biometricAvailable = remember { app.biometricCipher.isAvailable(context) }
+    val biometricAvailable = rememberBiometricAvailable(activity)
     var lockedPrivateKey by remember(identityId) {
         mutableStateOf(existing?.privateKey as? Secret.BiometricLocked)
     }
+    var deviceBoundKey by remember(identityId) {
+        mutableStateOf(existing?.privateKey as? Secret.DeviceBound)
+    }
     var keyAlgorithm by remember { mutableStateOf(KeyAlgorithm.ED25519) }
-    var lockWithBiometrics by remember { mutableStateOf(false) }
+    var keyProtection by remember { mutableStateOf(KeyProtectionLevel.STANDARD) }
     var exportAction by remember { mutableStateOf<String?>(null) }
+    var showLockKeyDialog by remember { mutableStateOf(false) }
+    var lockingKey by remember { mutableStateOf(false) }
     val keyFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -99,12 +106,41 @@ fun IdentityEditorScreen(
                 if (!text.isNullOrBlank()) {
                     privateKey = text.trim()
                     lockedPrivateKey = null
+                    deviceBoundKey = null
                     error = null
                 } else {
                     error = "Selected file is empty"
                 }
             }.onFailure {
                 error = "Could not read key file: ${it.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun lockKeyWithBiometrics() {
+        if (lockingKey || generating) return
+        val key = privateKey.trim()
+        if (key.isBlank()) {
+            error = "Enter or generate a private key first"
+            return
+        }
+        val hostActivity = activity
+        if (!biometricAvailable || hostActivity == null) {
+            error = "No strong biometrics are enrolled on this device"
+            return
+        }
+        error = null
+        lockingKey = true
+        scope.launch {
+            val result = app.biometricCipher.encrypt(hostActivity, key)
+            lockingKey = false
+            result.onSuccess { ciphertext ->
+                privateKey = ""
+                lockedPrivateKey = Secret.BiometricLocked(ciphertext)
+                deviceBoundKey = null
+                Toast.makeText(context, "Private key locked — tap Save to apply", Toast.LENGTH_SHORT).show()
+            }.onFailure { failure ->
+                error = "Biometric lock failed: ${failure.message ?: "unknown error"}"
             }
         }
     }
@@ -119,6 +155,7 @@ fun IdentityEditorScreen(
         val privateKeySecret = when {
             privateKey.isNotBlank() -> Secret.Available(privateKey.trim())
             lockedPrivateKey != null -> lockedPrivateKey!!
+            deviceBoundKey != null -> deviceBoundKey!!
             else -> mergeEditedSecret(existing?.privateKey ?: Secret.Absent, "")
         }
         val identity = (existing ?: Identity()).copy(
@@ -129,7 +166,12 @@ fun IdentityEditorScreen(
             passphrase = mergeEditedSecret(existing?.passphrase ?: Secret.Absent, passphrase),
             publicKey = publicKey.trim(),
         )
+        val oldDeviceAlias = (existing?.privateKey as? Secret.DeviceBound)?.alias
         repository.saveIdentity(identity)
+        val newDeviceAlias = (identity.privateKey as? Secret.DeviceBound)?.alias
+        if (oldDeviceAlias != null && oldDeviceAlias != newDeviceAlias) {
+            runCatching { app.deviceBoundKeys.delete(oldDeviceAlias) }
+        }
         onBack()
     }
 
@@ -139,7 +181,7 @@ fun IdentityEditorScreen(
                 title = if (existing == null) "New identity" else "Edit identity",
                 onBack = onBack,
                 actions = {
-                    TextButton(onClick = { save() }) { Text("Save") }
+                    TextButton(onClick = { save() }, enabled = !lockingKey && !generating) { Text("Save") }
                 },
             )
         },
@@ -192,32 +234,43 @@ fun IdentityEditorScreen(
                 value = privateKey,
                 onValueChange = { value ->
                     privateKey = value
-                    if (value.isNotBlank() && lockedPrivateKey != null) {
+                    if (value.isNotBlank()) {
                         lockedPrivateKey = null
+                        deviceBoundKey = null
                     }
                 },
                 label = {
                     Text(
-                        if (lockedPrivateKey != null) {
-                            "Private key (biometric-protected)"
-                        } else {
-                            "PEM / OpenSSH private key"
+                        when {
+                            deviceBoundKey != null -> "Private key (device-bound)"
+                            lockedPrivateKey != null -> "Private key (biometric-protected)"
+                            else -> "PEM / OpenSSH private key"
                         },
                     )
                 },
-                placeholder = if (lockedPrivateKey != null) {
-                    { Text("Protected — paste, import or generate to replace") }
-                } else {
-                    null
+                placeholder = when {
+                    deviceBoundKey != null -> {
+                        { Text("Device-bound — paste, import or generate to replace") }
+                    }
+                    lockedPrivateKey != null -> {
+                        { Text("Protected — paste, import or generate to replace") }
+                    }
+                    else -> null
                 },
                 minLines = 4,
                 maxLines = 10,
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (lockedPrivateKey != null) {
+            if (deviceBoundKey != null) {
                 Text(
-                    text = "Protected by biometrics. Unlock when connecting; cannot be copied or exported except inside the full encrypted backup.",
+                    text = "Device-bound key: SSH signing happens inside this device's secure hardware (Android Keystore, StrongBox where available). It cannot be copied, exported, or included in backups.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else if (lockedPrivateKey != null) {
+                Text(
+                    text = "Biometric protected: unlock with fingerprint or face whenever this key is used. It cannot be copied or shared; the only export path is a full encrypted backup, which prompts for biometrics and the backup passphrase.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -233,96 +286,150 @@ fun IdentityEditorScreen(
                         Text("Share private key")
                     }
                 }
+                Spacer(Modifier.height(2.dp))
+                OutlinedButton(
+                    onClick = { showLockKeyDialog = true },
+                    enabled = biometricAvailable && !generating && !lockingKey,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (lockingKey) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.size(8.dp))
+                    }
+                    Text(if (lockingKey) "Locking…" else "Lock with biometrics")
+                }
+                if (!biometricAvailable) {
+                    Text(
+                        text = "Set up fingerprint or face unlock in Android settings to lock this key with biometrics.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            runCatching { context.startActivity(BiometricAuth.enrollmentIntent()) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Open biometric settings") }
+                }
             }
             SecretTextField(
                 value = passphrase,
                 onValueChange = { passphrase = it },
                 label = "Key passphrase (optional)",
             )
-            Text("Generated key type", style = MaterialTheme.typography.labelLarge)
+            Text("Protection for a generated or replaced key", style = MaterialTheme.typography.labelLarge)
+            DropdownSelector(
+                label = "Key protection",
+                selectedLabel = keyProtection.label,
+                modifier = Modifier.fillMaxWidth(),
+                options = KeyProtectionLevel.entries.map { level ->
+                    level.label to {
+                        keyProtection = level
+                        if (level == KeyProtectionLevel.DEVICE_BOUND && keyAlgorithm == KeyAlgorithm.ED25519) {
+                            keyAlgorithm = KeyAlgorithm.ECDSA_P256
+                        }
+                    }
+                },
+            )
+            Text(
+                text = when (keyProtection) {
+                    KeyProtectionLevel.STANDARD ->
+                        "Encrypted at rest on this device; can be copied, shared, or exported in an encrypted backup."
+                    KeyProtectionLevel.BIOMETRIC ->
+                        if (biometricAvailable) {
+                            "Wrapped with a biometric-bound Keystore key. Requires fingerprint/face to use; export is only possible through a full encrypted backup with biometric confirmation."
+                        } else {
+                            "No strong biometrics are enrolled on this device."
+                        }
+                    KeyProtectionLevel.DEVICE_BOUND ->
+                        "Generated inside Android Keystore secure hardware (StrongBox where available) and signs SSH logins inside secure hardware. Permanently non-exportable and excluded from backups. After generating, add the new public key to the server."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text("Key type", style = MaterialTheme.typography.labelLarge)
             DropdownSelector(
                 label = "Key type",
                 selectedLabel = keyAlgorithm.label,
                 modifier = Modifier.fillMaxWidth(),
-                options = KeyAlgorithm.entries.map { algorithm ->
-                    algorithm.label to {
-                        keyAlgorithm = algorithm
-                        lockWithBiometrics = false
-                    }
+                options = (if (keyProtection == KeyProtectionLevel.DEVICE_BOUND) {
+                    KeyAlgorithm.entries.filter { it != KeyAlgorithm.ED25519 }
+                } else {
+                    KeyAlgorithm.entries
+                }).map { algorithm ->
+                    algorithm.label to { keyAlgorithm = algorithm }
                 },
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = biometricAvailable && !generating) {
-                        lockWithBiometrics = !lockWithBiometrics
-                    }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Lock generated key with biometrics", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        if (biometricAvailable) {
-                            "Requires biometric unlock when using the key; cannot be exported except in encrypted backup"
-                        } else {
-                            "No strong biometrics are enrolled on this device"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = lockWithBiometrics && biometricAvailable,
-                    enabled = biometricAvailable && !generating,
-                    onCheckedChange = { lockWithBiometrics = it },
-                )
-            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedButton(
-                    enabled = !generating,
+                    enabled = !generating && !lockingKey,
                     onClick = { keyFilePicker.launch(arrayOf("*/*")) },
                 ) {
                     Text("Import key file")
                 }
                 OutlinedButton(
-                    enabled = !generating,
+                    enabled = !generating && !lockingKey,
                     onClick = {
                         error = null
                         generating = true
                         scope.launch {
-                            runCatching { repository.generateKeyPair(keyAlgorithm) }
-                                .onSuccess { (privatePem, publicLine) ->
-                                    if (lockWithBiometrics) {
-                                        if (!biometricAvailable) {
-                                            error = "No strong biometrics are enrolled on this device"
-                                        } else if (activity == null) {
-                                            error = "Biometric unlock is unavailable in this context"
-                                        } else {
-                                            val encrypted = app.biometricCipher.encrypt(activity, privatePem)
-                                            encrypted.onSuccess { ciphertext ->
-                                                privateKey = ""
-                                                lockedPrivateKey = Secret.BiometricLocked(ciphertext)
+                            when (keyProtection) {
+                                KeyProtectionLevel.DEVICE_BOUND -> {
+                                    withContext(Dispatchers.IO) {
+                                        app.deviceBoundKeys.generate(keyAlgorithm)
+                                    }
+                                        .onSuccess { generated ->
+                                            privateKey = ""
+                                            lockedPrivateKey = null
+                                            deviceBoundKey = Secret.DeviceBound(generated.alias)
+                                            publicKey = generated.publicKeyLine
+                                            passphrase = ""
+                                            error = null
+                                        }
+                                        .onFailure {
+                                            error = "Device-bound key generation failed: ${it.message ?: "unknown error"}"
+                                        }
+                                }
+                                KeyProtectionLevel.BIOMETRIC, KeyProtectionLevel.STANDARD -> {
+                                    runCatching { repository.generateKeyPair(keyAlgorithm) }
+                                        .onSuccess { (privatePem, publicLine) ->
+                                            if (keyProtection == KeyProtectionLevel.BIOMETRIC) {
+                                                if (!biometricAvailable) {
+                                                    error = "No strong biometrics are enrolled on this device"
+                                                } else if (activity == null) {
+                                                    error = "Biometric unlock is unavailable in this context"
+                                                } else {
+                                                    val encrypted = app.biometricCipher.encrypt(activity, privatePem)
+                                                    encrypted.onSuccess { ciphertext ->
+                                                        privateKey = ""
+                                                        lockedPrivateKey = Secret.BiometricLocked(ciphertext)
+                                                        deviceBoundKey = null
+                                                        publicKey = publicLine
+                                                        passphrase = ""
+                                                        error = null
+                                                    }.onFailure {
+                                                        error = "Biometric protection failed: ${it.message ?: "unknown error"}"
+                                                    }
+                                                }
+                                            } else {
+                                                privateKey = privatePem
+                                                lockedPrivateKey = null
+                                                deviceBoundKey = null
                                                 publicKey = publicLine
                                                 passphrase = ""
-                                                error = null
-                                            }.onFailure {
-                                                error = "Biometric protection failed: ${it.message ?: "unknown error"}"
                                             }
                                         }
-                                    } else {
-                                        privateKey = privatePem
-                                        lockedPrivateKey = null
-                                        publicKey = publicLine
-                                        passphrase = ""
-                                    }
+                                        .onFailure {
+                                            error = "Key generation failed: ${it.message ?: "unknown error"}"
+                                        }
                                 }
-                                .onFailure {
-                                    error = "Key generation failed: ${it.message ?: "unknown error"}"
-                                }
+                            }
                             generating = false
                         }
                     },
@@ -366,6 +473,42 @@ fun IdentityEditorScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showLockKeyDialog) {
+        AlertDialog(
+            onDismissRequest = { showLockKeyDialog = false },
+            title = { Text("Lock private key with biometrics?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "GooseSSH will wrap this identity's existing private key with a biometric-bound key in this device's secure hardware (Android Keystore, using StrongBox where available). The key pair and public key do not change; this converts the stored key to Biometric protected without generating a new key.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "While locked:\n• Using this key requires fingerprint or face unlock.\n• The private key is hidden and cannot be copied or shared.\n• The only export path is a full encrypted backup, which prompts for biometrics and your backup passphrase.\n• The lock cannot be removed later without replacing the key.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "Keys copied or exported before locking are not affected. If biometrics change or are removed, the locked key may become unrecoverable. For a key that can never be exported, generate a Device bound key instead.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLockKeyDialog = false
+                        lockKeyWithBiometrics()
+                    },
+                ) { Text("Lock key") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLockKeyDialog = false }) { Text("Cancel") }
+            },
+        )
     }
 
     val action = exportAction

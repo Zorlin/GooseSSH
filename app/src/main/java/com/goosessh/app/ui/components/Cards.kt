@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Terminal
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.goosessh.app.data.ConnectionProfile
 import com.goosessh.app.data.Identity
 import com.goosessh.app.data.PortForward
+import com.goosessh.app.data.Secret
 import com.goosessh.app.data.Snippet
 
 @Composable
@@ -241,16 +243,44 @@ fun IdentityCard(
             LeadingIcon(Icons.Default.Key)
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = identity.nickname.ifBlank { identity.username.ifBlank { "Unnamed identity" } },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val bioLockedKey = identity.privateKey is Secret.BiometricLocked
+                val deviceBoundKey = identity.privateKey is Secret.DeviceBound
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = identity.nickname.ifBlank { identity.username.ifBlank { "Unnamed identity" } },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (bioLockedKey) {
+                        Icon(
+                            imageVector = Icons.Default.Fingerprint,
+                            contentDescription = "Biometric-protected private key",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else if (deviceBoundKey) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Device-bound private key",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
                 val modes = buildList {
                     if (identity.passwordText.isNotBlank()) add("password")
-                    if (identity.privateKeyText.isNotBlank()) add("private key")
+                    when (val key = identity.privateKey) {
+                        is Secret.BiometricLocked -> add("biometric key")
+                        is Secret.DeviceBound -> add("device-bound key")
+                        is Secret.Available -> if (key.value.isNotBlank()) add("private key")
+                        else -> Unit
+                    }
                 }
                 val subtitle = buildString {
                     if (identity.username.isNotBlank()) append(identity.username)
