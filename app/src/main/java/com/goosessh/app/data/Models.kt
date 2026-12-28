@@ -17,7 +17,6 @@ enum class KeyAlgorithm(val label: String) {
 }
 
 enum class KeyProtectionLevel(val label: String) {
-    STANDARD("Standard (exportable)"),
     BIOMETRIC("Biometric protected"),
     DEVICE_BOUND("Device bound (non-exportable)"),
 }

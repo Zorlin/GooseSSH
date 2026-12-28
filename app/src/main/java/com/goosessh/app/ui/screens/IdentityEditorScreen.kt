@@ -92,7 +92,7 @@ fun IdentityEditorScreen(
         mutableStateOf(existing?.privateKey as? Secret.DeviceBound)
     }
     var keyAlgorithm by remember { mutableStateOf(KeyAlgorithm.ED25519) }
-    var keyProtection by remember { mutableStateOf(KeyProtectionLevel.STANDARD) }
+    var keyProtection by remember { mutableStateOf(KeyProtectionLevel.BIOMETRIC) }
     var exportAction by remember { mutableStateOf<String?>(null) }
     var showLockKeyDialog by remember { mutableStateOf(false) }
     var lockingKey by remember { mutableStateOf(false) }
@@ -336,8 +336,6 @@ fun IdentityEditorScreen(
             )
             Text(
                 text = when (keyProtection) {
-                    KeyProtectionLevel.STANDARD ->
-                        "Encrypted at rest on this device; can be copied, shared, or exported in an encrypted backup."
                     KeyProtectionLevel.BIOMETRIC ->
                         if (biometricAvailable) {
                             "Wrapped with a biometric-bound Keystore key. Requires fingerprint/face to use; export is only possible through a full encrypted backup with biometric confirmation."
@@ -396,33 +394,25 @@ fun IdentityEditorScreen(
                                             error = "Device-bound key generation failed: ${it.message ?: "unknown error"}"
                                         }
                                 }
-                                KeyProtectionLevel.BIOMETRIC, KeyProtectionLevel.STANDARD -> {
+                                KeyProtectionLevel.BIOMETRIC -> {
                                     runCatching { repository.generateKeyPair(keyAlgorithm) }
                                         .onSuccess { (privatePem, publicLine) ->
-                                            if (keyProtection == KeyProtectionLevel.BIOMETRIC) {
-                                                if (!biometricAvailable) {
-                                                    error = "No strong biometrics are enrolled on this device"
-                                                } else if (activity == null) {
-                                                    error = "Biometric unlock is unavailable in this context"
-                                                } else {
-                                                    val encrypted = app.biometricCipher.encrypt(activity, privatePem)
-                                                    encrypted.onSuccess { ciphertext ->
-                                                        privateKey = ""
-                                                        lockedPrivateKey = Secret.BiometricLocked(ciphertext)
-                                                        deviceBoundKey = null
-                                                        publicKey = publicLine
-                                                        passphrase = ""
-                                                        error = null
-                                                    }.onFailure {
-                                                        error = "Biometric protection failed: ${it.message ?: "unknown error"}"
-                                                    }
-                                                }
+                                            if (!biometricAvailable) {
+                                                error = "No strong biometrics are enrolled on this device"
+                                            } else if (activity == null) {
+                                                error = "Biometric unlock is unavailable in this context"
                                             } else {
-                                                privateKey = privatePem
-                                                lockedPrivateKey = null
-                                                deviceBoundKey = null
-                                                publicKey = publicLine
-                                                passphrase = ""
+                                                val encrypted = app.biometricCipher.encrypt(activity, privatePem)
+                                                encrypted.onSuccess { ciphertext ->
+                                                    privateKey = ""
+                                                    lockedPrivateKey = Secret.BiometricLocked(ciphertext)
+                                                    deviceBoundKey = null
+                                                    publicKey = publicLine
+                                                    passphrase = ""
+                                                    error = null
+                                                }.onFailure {
+                                                    error = "Biometric protection failed: ${it.message ?: "unknown error"}"
+                                                }
                                             }
                                         }
                                         .onFailure {
