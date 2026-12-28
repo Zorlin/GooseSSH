@@ -68,6 +68,7 @@ dependencies {
     implementation(libs.sshlib)
     implementation(libs.slf4j.api)
     implementation(libs.slf4j.nop)
+    implementation(libs.androidsvg)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
