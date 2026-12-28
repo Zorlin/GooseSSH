@@ -32,7 +32,12 @@ are likewise from the 0.5.1 AAR/sources archive, with the local patches below.
 - `Terminal.kt`: `imeShowToken` to explicitly request the soft keyboard again after an
   auto-connect/resume race.
 - `Terminal.kt` / `AlternateScrollAccumulator.kt`: vertical drags while the alternate screen
-  is active are emitted as PageUp/PageDown (via `onAlternateScreenScroll`) so TUIs with their
-  own scrollback, such as OpenCode, scroll without disturbing primary-screen scrollback.
+  is active are emitted as PageUp/PageDown (via `onAlternateScreenScroll`) for apps without
+  mouse reporting, so TUIs with their own scrollback scroll without disturbing primary-screen
+  scrollback.
+- `MouseReportingTracker.kt` / `WheelScrollAccumulator.kt` / `TerminalEmulator.kt`: track
+  DECSET mouse modes and SGR encoding, and forward alternate-screen touch swipes as mouse
+  wheel events (with drag-distance accumulation and velocity-based fling) to mouse-aware
+  TUIs such as OpenCode.
 
 See [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) for licence details.

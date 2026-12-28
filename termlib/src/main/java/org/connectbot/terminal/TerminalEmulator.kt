@@ -136,6 +136,15 @@ sealed interface TerminalEmulator : AutoCloseable {
     fun dispatchCharacter(modifiers: Int, codepoint: Int)
 
     /**
+     * Send a mouse wheel event to the application if it enabled mouse reporting.
+     * @param up True for wheel up, false for wheel down.
+     * @param col 1-based terminal column under the pointer.
+     * @param row 1-based terminal row under the pointer.
+     * @return True if the event was encoded and sent.
+     */
+    fun dispatchMouseWheel(up: Boolean, col: Int, row: Int): Boolean
+
+    /**
      * Clears the terminal emulator screen.
      */
     fun clearScreen()
@@ -612,6 +621,9 @@ internal class TerminalEmulatorImpl(
         transferRanges = IntArray(0)
         textDecoder.reset()
         oscParser.reset()
+        mouseReportingTracker.reset()
+        mouseReporting = false
+        sgrMouseEncoding = false
         terminalTitle = ""
         outputBatch = null
         onKeyboardInput = {}
@@ -625,6 +637,10 @@ internal class TerminalEmulatorImpl(
     // Parser for OSC sequences
     private val oscParser = OscParser()
 
+    private val mouseReportingTracker = MouseReportingTracker()
+    @Volatile private var mouseReporting = false
+    @Volatile private var sgrMouseEncoding = false
+
     // ================================================================================
     // Public API
     // ================================================================================
@@ -634,6 +650,7 @@ internal class TerminalEmulatorImpl(
      */
     override fun writeInput(data: ByteArray, offset: Int, length: Int): Unit = synchronized(damageLock) {
         checkNotClosed()
+        updateMouseReportingLocked(data, offset, length)
         terminalNative.writeInput(data, offset, length)
     }
 
@@ -642,7 +659,21 @@ internal class TerminalEmulatorImpl(
      */
     override fun writeInput(buffer: ByteBuffer, length: Int): Unit = synchronized(damageLock) {
         checkNotClosed()
+        val bytes = ByteArray(length)
+        buffer.duplicate().get(bytes)
+        updateMouseReportingLocked(bytes, 0, length)
         terminalNative.writeInput(buffer, length)
+    }
+
+    private fun updateMouseReportingLocked(data: ByteArray, offset: Int, length: Int) {
+        if (!mouseReportingTracker.feed(data, offset, length)) return
+        val reports = mouseReportingTracker.reportsMouse
+        val sgr = mouseReportingTracker.sgrEncoding
+        if (reports == mouseReporting && sgr == sgrMouseEncoding) return
+        mouseReporting = reports
+        sgrMouseEncoding = sgr
+        propertyChanged = true
+        requestProcessPendingUpdatesLocked()
     }
 
     /**
@@ -712,6 +743,18 @@ internal class TerminalEmulatorImpl(
             synchronized(damageLock) {
                 checkNotClosed()
                 terminalNative.dispatchCharacter(modifiers, codepoint)
+            }
+        }
+    }
+
+    override fun dispatchMouseWheel(up: Boolean, col: Int, row: Int): Boolean {
+        checkNotClosed()
+        return commands.call {
+            synchronized(damageLock) {
+                checkNotClosed()
+                val sequence = mouseReportingTracker.encodeWheel(up, col, row) ?: return@synchronized false
+                onKeyboardInput(sequence)
+                true
             }
         }
     }
@@ -1322,6 +1365,8 @@ internal class TerminalEmulatorImpl(
             timestamp = System.currentTimeMillis(),
             sequenceNumber = sequenceNumber++,
             alternateScreen = isAltScreenActive,
+            mouseReporting = mouseReporting,
+            sgrMouseEncoding = sgrMouseEncoding,
             hasImageAssets = hasImages,
         )
     }

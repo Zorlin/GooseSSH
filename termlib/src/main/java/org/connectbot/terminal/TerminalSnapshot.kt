@@ -72,6 +72,8 @@ internal data class TerminalSnapshot(
     val timestamp: Long,
     val sequenceNumber: Long,
     val alternateScreen: Boolean = false,
+    val mouseReporting: Boolean = false,
+    val sgrMouseEncoding: Boolean = false,
     val hasImageAssets: Boolean = false,
     val cursorColor: Color = Color.Unspecified,
 ) {
