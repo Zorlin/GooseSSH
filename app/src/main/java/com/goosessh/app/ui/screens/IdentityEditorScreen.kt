@@ -64,6 +64,7 @@ import com.goosessh.app.data.KeyAlgorithm
 import com.goosessh.app.data.KeyProtectionLevel
 import com.goosessh.app.data.Secret
 import com.goosessh.app.data.isBiometricLocked
+import com.goosessh.app.data.isConfigured
 import com.goosessh.app.data.isUnreadable
 import com.goosessh.app.data.mergeEditedSecret
 import com.goosessh.app.ui.components.DropdownSelector
@@ -110,7 +111,15 @@ fun IdentityEditorScreen(
         is Secret.BiometricLocked -> KeyProtectionLevel.BIOMETRIC
         else -> KeyProtectionLevel.STANDARD
     }
-    var keyAlgorithm by remember { mutableStateOf(KeyAlgorithm.ED25519) }
+    var keyAlgorithm by remember {
+        mutableStateOf(
+            if (existingProtection == KeyProtectionLevel.DEVICE_BOUND) {
+                KeyAlgorithm.ECDSA_P256
+            } else {
+                KeyAlgorithm.ED25519
+            },
+        )
+    }
     var keyProtection by remember(identityId) { mutableStateOf(existingProtection) }
     var protectionEnabled by remember(identityId) {
         mutableStateOf(existingProtection != KeyProtectionLevel.STANDARD)
@@ -121,6 +130,7 @@ fun IdentityEditorScreen(
     var showLockKeyDialog by remember { mutableStateOf(false) }
     var showPasteKeyDialog by remember { mutableStateOf(false) }
     var pastedKeyText by remember { mutableStateOf("") }
+    var showGenerateKeyDialog by remember { mutableStateOf(false) }
     var lockingKey by remember { mutableStateOf(false) }
     val keyFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -247,6 +257,71 @@ fun IdentityEditorScreen(
             runCatching { app.deviceBoundKeys.delete(oldDeviceAlias) }
         }
         onBack()
+    }
+
+    fun generateKey() {
+        error = null
+        generating = true
+        scope.launch {
+            when (keyProtection) {
+                KeyProtectionLevel.STANDARD -> {
+                    runCatching { repository.generateKeyPair(keyAlgorithm) }
+                        .onSuccess { (privatePem, publicLine) ->
+                            privateKey = privatePem
+                            lockedPrivateKey = null
+                            deviceBoundKey = null
+                            publicKey = publicLine
+                            passphrase = ""
+                            error = null
+                        }
+                        .onFailure {
+                            error = "Key generation failed: ${it.message ?: "unknown error"}"
+                        }
+                }
+                KeyProtectionLevel.DEVICE_BOUND -> {
+                    withContext(Dispatchers.IO) {
+                        app.deviceBoundKeys.generate(keyAlgorithm)
+                    }
+                        .onSuccess { generated ->
+                            privateKey = ""
+                            lockedPrivateKey = null
+                            deviceBoundKey = Secret.DeviceBound(generated.alias)
+                            publicKey = generated.publicKeyLine
+                            passphrase = ""
+                            error = null
+                        }
+                        .onFailure {
+                            error = "Device-bound key generation failed: ${it.message ?: "unknown error"}"
+                        }
+                }
+                KeyProtectionLevel.BIOMETRIC -> {
+                    runCatching { repository.generateKeyPair(keyAlgorithm) }
+                        .onSuccess { (privatePem, publicLine) ->
+                            if (!biometricAvailable) {
+                                error = "No strong biometrics are enrolled on this device"
+                            } else if (activity == null) {
+                                error = "Biometric unlock is unavailable in this context"
+                            } else {
+                                val encrypted = app.biometricCipher.encrypt(activity, privatePem)
+                                encrypted.onSuccess { ciphertext ->
+                                    privateKey = ""
+                                    lockedPrivateKey = Secret.BiometricLocked(ciphertext)
+                                    deviceBoundKey = null
+                                    publicKey = publicLine
+                                    passphrase = ""
+                                    error = null
+                                }.onFailure {
+                                    error = "Biometric protection failed: ${it.message ?: "unknown error"}"
+                                }
+                            }
+                        }
+                        .onFailure {
+                            error = "Key generation failed: ${it.message ?: "unknown error"}"
+                        }
+                }
+            }
+            generating = false
+        }
     }
 
     Scaffold(
@@ -478,19 +553,6 @@ fun IdentityEditorScreen(
                     },
                 )
             }
-            Text("Key type", style = MaterialTheme.typography.labelLarge)
-            DropdownSelector(
-                label = "Key type",
-                selectedLabel = keyAlgorithm.label,
-                modifier = Modifier.fillMaxWidth(),
-                options = (if (keyProtection == KeyProtectionLevel.DEVICE_BOUND) {
-                    KeyAlgorithm.entries.filter { it != KeyAlgorithm.ED25519 }
-                } else {
-                    KeyAlgorithm.entries
-                }).map { algorithm ->
-                    algorithm.label to { keyAlgorithm = algorithm }
-                },
-            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -512,70 +574,7 @@ fun IdentityEditorScreen(
                 }
                 OutlinedButton(
                     enabled = !generating && !lockingKey,
-                    onClick = {
-                        error = null
-                        generating = true
-                        scope.launch {
-                            when (keyProtection) {
-                                KeyProtectionLevel.STANDARD -> {
-                                    runCatching { repository.generateKeyPair(keyAlgorithm) }
-                                        .onSuccess { (privatePem, publicLine) ->
-                                            privateKey = privatePem
-                                            lockedPrivateKey = null
-                                            deviceBoundKey = null
-                                            publicKey = publicLine
-                                            passphrase = ""
-                                            error = null
-                                        }
-                                        .onFailure {
-                                            error = "Key generation failed: ${it.message ?: "unknown error"}"
-                                        }
-                                }
-                                KeyProtectionLevel.DEVICE_BOUND -> {
-                                    withContext(Dispatchers.IO) {
-                                        app.deviceBoundKeys.generate(keyAlgorithm)
-                                    }
-                                        .onSuccess { generated ->
-                                            privateKey = ""
-                                            lockedPrivateKey = null
-                                            deviceBoundKey = Secret.DeviceBound(generated.alias)
-                                            publicKey = generated.publicKeyLine
-                                            passphrase = ""
-                                            error = null
-                                        }
-                                        .onFailure {
-                                            error = "Device-bound key generation failed: ${it.message ?: "unknown error"}"
-                                        }
-                                }
-                                KeyProtectionLevel.BIOMETRIC -> {
-                                    runCatching { repository.generateKeyPair(keyAlgorithm) }
-                                        .onSuccess { (privatePem, publicLine) ->
-                                            if (!biometricAvailable) {
-                                                error = "No strong biometrics are enrolled on this device"
-                                            } else if (activity == null) {
-                                                error = "Biometric unlock is unavailable in this context"
-                                            } else {
-                                                val encrypted = app.biometricCipher.encrypt(activity, privatePem)
-                                                encrypted.onSuccess { ciphertext ->
-                                                    privateKey = ""
-                                                    lockedPrivateKey = Secret.BiometricLocked(ciphertext)
-                                                    deviceBoundKey = null
-                                                    publicKey = publicLine
-                                                    passphrase = ""
-                                                    error = null
-                                                }.onFailure {
-                                                    error = "Biometric protection failed: ${it.message ?: "unknown error"}"
-                                                }
-                                            }
-                                        }
-                                        .onFailure {
-                                            error = "Key generation failed: ${it.message ?: "unknown error"}"
-                                        }
-                                }
-                            }
-                            generating = false
-                        }
-                    },
+                    onClick = { showGenerateKeyDialog = true },
                 ) {
                     if (generating) {
                         CircularProgressIndicator(
@@ -650,6 +649,46 @@ fun IdentityEditorScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showLockKeyDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showGenerateKeyDialog) {
+        val algorithms = if (keyProtection == KeyProtectionLevel.DEVICE_BOUND) {
+            KeyAlgorithm.entries.filter { it != KeyAlgorithm.ED25519 }
+        } else {
+            KeyAlgorithm.entries
+        }
+        AlertDialog(
+            onDismissRequest = { showGenerateKeyDialog = false },
+            title = { Text(if (existing?.privateKey?.isConfigured == true) "Replace private key" else "Generate private key") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Key protection: ${keyProtection.label}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    DropdownSelector(
+                        label = "Key type",
+                        selectedLabel = keyAlgorithm.label,
+                        modifier = Modifier.fillMaxWidth(),
+                        options = algorithms.map { algorithm ->
+                            algorithm.label to { keyAlgorithm = algorithm }
+                        },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showGenerateKeyDialog = false
+                        generateKey()
+                    },
+                    enabled = keyAlgorithm in algorithms,
+                ) { Text(if (existing?.privateKey?.isConfigured == true) "Replace" else "Generate") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGenerateKeyDialog = false }) { Text("Cancel") }
             },
         )
     }
