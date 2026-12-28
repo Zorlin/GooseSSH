@@ -564,20 +564,33 @@ class AppRepository internal constructor(
         put("terminalFontSizeSp", settings.terminalFontSizeSp)
         put("showExtraKeys", settings.showExtraKeys)
         put("extraKeysAbove", settings.extraKeysAbove)
-        put("bellVibrate", settings.bellVibrate)
+        put("bellMode", settings.bellMode)
+        put("rightAltMode", settings.rightAltMode)
+        put("scrollbackLines", settings.scrollbackLines)
         put("lockAfterMinutes", settings.lockAfterMinutes)
     }
 
-    private fun parseSettings(obj: JSONObject) = AppSettings(
-        themeMode = obj.optInt("themeMode", 0),
-        terminalThemeId = obj.optString("terminalThemeId", "dark"),
-        terminalFontId = obj.optString("terminalFontId", "jetbrains"),
-        terminalFontSizeSp = obj.optInt("terminalFontSizeSp", 13),
-        showExtraKeys = obj.optBoolean("showExtraKeys", true),
-        extraKeysAbove = obj.optBoolean("extraKeysAbove", false),
-        bellVibrate = obj.optBoolean("bellVibrate", false),
-        lockAfterMinutes = obj.optInt("lockAfterMinutes", 0),
-    )
+    private fun parseSettings(obj: JSONObject): AppSettings {
+        val bellMode = if (obj.has("bellMode")) {
+            obj.optInt("bellMode", 0)
+        } else if (obj.optBoolean("bellVibrate", false)) {
+            1
+        } else {
+            0
+        }
+        return AppSettings(
+            themeMode = obj.optInt("themeMode", 0),
+            terminalThemeId = obj.optString("terminalThemeId", "dark"),
+            terminalFontId = obj.optString("terminalFontId", "jetbrains"),
+            terminalFontSizeSp = obj.optInt("terminalFontSizeSp", 13),
+            showExtraKeys = obj.optBoolean("showExtraKeys", true),
+            extraKeysAbove = obj.optBoolean("extraKeysAbove", false),
+            bellMode = bellMode.coerceIn(0, 2),
+            rightAltMode = obj.optInt("rightAltMode", 0).coerceIn(0, 1),
+            scrollbackLines = obj.optInt("scrollbackLines", 5000).coerceIn(500, 50_000),
+            lockAfterMinutes = obj.optInt("lockAfterMinutes", 0),
+        )
+    }
 }
 
 private fun JSONObject.optSecretString(name: String): String {

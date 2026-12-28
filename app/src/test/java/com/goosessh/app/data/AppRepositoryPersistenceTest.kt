@@ -231,6 +231,35 @@ class AppRepositoryPersistenceTest {
     }
 
     @Test
+    fun terminalSettingsRoundTrip() {
+        val file = File(tempFolder.root, "state.json")
+        val scope1 = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope1)
+            repo.saveSettings(
+                repo.state.value.settings.copy(
+                    bellMode = 2,
+                    rightAltMode = 1,
+                    scrollbackLines = 10_000,
+                ),
+            )
+            runBlocking { repo.awaitPersistence() }
+        } finally {
+            scope1.cancel()
+        }
+        val scope2 = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope2)
+            val settings = repo.state.value.settings
+            assertEquals(2, settings.bellMode)
+            assertEquals(1, settings.rightAltMode)
+            assertEquals(10_000, settings.scrollbackLines)
+        } finally {
+            scope2.cancel()
+        }
+    }
+
+    @Test
     fun pinningNewHostKeyReplacesAllAlgorithmPinsForEndpoint() {
         val file = File(tempFolder.root, "state.json")
         val scope = newScope()

@@ -107,7 +107,9 @@ data class AppSettings(
     val terminalFontSizeSp: Int = 13,
     val showExtraKeys: Boolean = true,
     val extraKeysAbove: Boolean = false,
-    val bellVibrate: Boolean = false,
+    val bellMode: Int = 0, // 0 = off, 1 = vibrate, 2 = notification
+    val rightAltMode: Int = 0, // 0 = character modifier (AltGr), 1 = Meta
+    val scrollbackLines: Int = 5000,
     val lockAfterMinutes: Int = 0,
 )
 
