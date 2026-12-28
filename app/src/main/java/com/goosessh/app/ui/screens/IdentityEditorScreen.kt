@@ -2,9 +2,12 @@ package com.goosessh.app.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,8 +18,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,6 +32,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,9 +44,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.goosessh.app.GooseApp
@@ -90,8 +100,17 @@ fun IdentityEditorScreen(
     var deviceBoundKey by remember(identityId) {
         mutableStateOf(existing?.privateKey as? Secret.DeviceBound)
     }
+    val existingProtection = when (existing?.privateKey) {
+        is Secret.DeviceBound -> KeyProtectionLevel.DEVICE_BOUND
+        is Secret.BiometricLocked -> KeyProtectionLevel.BIOMETRIC
+        else -> KeyProtectionLevel.STANDARD
+    }
     var keyAlgorithm by remember { mutableStateOf(KeyAlgorithm.ED25519) }
-    var keyProtection by remember { mutableStateOf(KeyProtectionLevel.BIOMETRIC) }
+    var keyProtection by remember(identityId) { mutableStateOf(existingProtection) }
+    var protectionEnabled by remember(identityId) {
+        mutableStateOf(existingProtection != KeyProtectionLevel.STANDARD)
+    }
+    var exportAction by remember { mutableStateOf<String?>(null) }
     var showLockKeyDialog by remember { mutableStateOf(false) }
     var lockingKey by remember { mutableStateOf(false) }
     val keyFilePicker = rememberLauncherForActivityResult(
@@ -150,11 +169,21 @@ fun IdentityEditorScreen(
             return
         }
         if (privateKey.isNotBlank()) {
-            error = "Private keys must be Biometric protected before saving. Tap \"Lock with biometrics\"."
-            return
+            when (keyProtection) {
+                KeyProtectionLevel.STANDARD -> Unit
+                KeyProtectionLevel.BIOMETRIC -> {
+                    error = "Private keys must be Biometric protected before saving. Tap \"Lock with biometrics\"."
+                    return
+                }
+                KeyProtectionLevel.DEVICE_BOUND -> {
+                    error = "Device bound keys must be generated on this device. Tap \"Generate key\" to replace this key."
+                    return
+                }
+            }
         }
         error = null
         val privateKeySecret = when {
+            privateKey.isNotBlank() -> Secret.Available(privateKey.trim())
             lockedPrivateKey != null -> lockedPrivateKey!!
             deviceBoundKey != null -> deviceBoundKey!!
             else -> mergeEditedSecret(existing?.privateKey ?: Secret.Absent, "")
@@ -276,37 +305,66 @@ fun IdentityEditorScreen(
                     color = MaterialTheme.colorScheme.primary,
                 )
             } else if (privateKey.isNotBlank()) {
-                Text(
-                    text = "Imported or pasted keys are not stored unprotected. Lock this key with biometrics before saving; private keys cannot be copied or exported outside a full encrypted backup.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedButton(
-                    onClick = { showLockKeyDialog = true },
-                    enabled = biometricAvailable && !generating && !lockingKey,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (lockingKey) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
+                when (keyProtection) {
+                    KeyProtectionLevel.STANDARD -> {
+                        Text(
+                            text = "Standard key: encrypted at rest on this device, no fingerprint prompt when using it; copy/share and encrypted backups are allowed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.size(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(onClick = { exportAction = "copy" }, modifier = Modifier.weight(1f)) {
+                                Text("Copy private key")
+                            }
+                            OutlinedButton(onClick = { exportAction = "share" }, modifier = Modifier.weight(1f)) {
+                                Text("Share private key")
+                            }
+                        }
                     }
-                    Text(if (lockingKey) "Locking…" else "Lock with biometrics")
-                }
-                if (!biometricAvailable) {
-                    Text(
-                        text = "Set up fingerprint or face unlock in Android settings to lock this key with biometrics.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            runCatching { context.startActivity(BiometricAuth.enrollmentIntent()) }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Open biometric settings") }
+                    KeyProtectionLevel.BIOMETRIC -> {
+                        Text(
+                            text = "Lock this key with biometrics before saving; private keys cannot be copied or exported outside a full encrypted backup.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = { showLockKeyDialog = true },
+                            enabled = biometricAvailable && !generating && !lockingKey,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (lockingKey) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.size(8.dp))
+                            }
+                            Text(if (lockingKey) "Locking…" else "Lock with biometrics")
+                        }
+                        if (!biometricAvailable) {
+                            Text(
+                                text = "Set up fingerprint or face unlock in Android settings to lock this key with biometrics.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching { context.startActivity(BiometricAuth.enrollmentIntent()) }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Open biometric settings") }
+                        }
+                    }
+                    KeyProtectionLevel.DEVICE_BOUND -> {
+                        Text(
+                            text = "Device bound keys must be generated on this device. Tap Generate key to replace this key with a non-exportable hardware key.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             SecretTextField(
@@ -315,33 +373,90 @@ fun IdentityEditorScreen(
                 label = "Key passphrase (optional)",
             )
             Text("Protection for a generated or replaced key", style = MaterialTheme.typography.labelLarge)
-            DropdownSelector(
-                label = "Key protection",
-                selectedLabel = keyProtection.label,
-                modifier = Modifier.fillMaxWidth(),
-                options = KeyProtectionLevel.entries.map { level ->
-                    level.label to {
-                        keyProtection = level
-                        if (level == KeyProtectionLevel.DEVICE_BOUND && keyAlgorithm == KeyAlgorithm.ED25519) {
-                            keyAlgorithm = KeyAlgorithm.ECDSA_P256
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        val enabled = !protectionEnabled
+                        protectionEnabled = enabled
+                        if (enabled) {
+                            if (keyProtection == KeyProtectionLevel.STANDARD) {
+                                keyProtection = KeyProtectionLevel.BIOMETRIC
+                            }
+                        } else {
+                            keyProtection = KeyProtectionLevel.STANDARD
                         }
                     }
-                },
-            )
-            Text(
-                text = when (keyProtection) {
-                    KeyProtectionLevel.BIOMETRIC ->
-                        if (biometricAvailable) {
-                            "Wrapped with a biometric-bound Keystore key. Requires fingerprint/face to use; export is only possible through a full encrypted backup with biometric confirmation."
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Enable key protection", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = if (protectionEnabled) {
+                            "Choose how this key is protected"
                         } else {
-                            "No strong biometrics are enrolled on this device."
+                            "Standard: no fingerprint prompt; copyable and backupable"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = protectionEnabled,
+                    onCheckedChange = { enabled ->
+                        protectionEnabled = enabled
+                        if (enabled) {
+                            if (keyProtection == KeyProtectionLevel.STANDARD) {
+                                keyProtection = KeyProtectionLevel.BIOMETRIC
+                            }
+                        } else {
+                            keyProtection = KeyProtectionLevel.STANDARD
                         }
-                    KeyProtectionLevel.DEVICE_BOUND ->
-                        "Generated inside Android Keystore secure hardware (StrongBox where available) and signs SSH logins inside secure hardware. Permanently non-exportable and excluded from backups. After generating, add the new public key to the server."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                    },
+                )
+            }
+            if (protectionEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ProtectionChoiceButton(
+                        title = "Biometric",
+                        subtitle = "Fingerprint to use · backupable",
+                        selected = keyProtection == KeyProtectionLevel.BIOMETRIC,
+                        onClick = { keyProtection = KeyProtectionLevel.BIOMETRIC },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ProtectionChoiceButton(
+                        title = "Device bound",
+                        subtitle = "Hardware-only · no backups",
+                        selected = keyProtection == KeyProtectionLevel.DEVICE_BOUND,
+                        onClick = {
+                            keyProtection = KeyProtectionLevel.DEVICE_BOUND
+                            if (keyAlgorithm == KeyAlgorithm.ED25519) {
+                                keyAlgorithm = KeyAlgorithm.ECDSA_P256
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Text(
+                    text = when (keyProtection) {
+                        KeyProtectionLevel.STANDARD -> ""
+                        KeyProtectionLevel.BIOMETRIC ->
+                            if (biometricAvailable) {
+                                "Wrapped with a biometric-bound Keystore key. Requires fingerprint/face to use; export is only possible through a full encrypted backup with biometric confirmation."
+                            } else {
+                                "No strong biometrics are enrolled on this device."
+                            }
+                        KeyProtectionLevel.DEVICE_BOUND ->
+                            "Generated inside Android Keystore secure hardware (StrongBox where available) and signs SSH logins inside secure hardware. Permanently non-exportable and excluded from backups. After generating, add the new public key to the server."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Text("Key type", style = MaterialTheme.typography.labelLarge)
             DropdownSelector(
                 label = "Key type",
@@ -372,6 +487,20 @@ fun IdentityEditorScreen(
                         generating = true
                         scope.launch {
                             when (keyProtection) {
+                                KeyProtectionLevel.STANDARD -> {
+                                    runCatching { repository.generateKeyPair(keyAlgorithm) }
+                                        .onSuccess { (privatePem, publicLine) ->
+                                            privateKey = privatePem
+                                            lockedPrivateKey = null
+                                            deviceBoundKey = null
+                                            publicKey = publicLine
+                                            passphrase = ""
+                                            error = null
+                                        }
+                                        .onFailure {
+                                            error = "Key generation failed: ${it.message ?: "unknown error"}"
+                                        }
+                                }
                                 KeyProtectionLevel.DEVICE_BOUND -> {
                                     withContext(Dispatchers.IO) {
                                         app.deviceBoundKeys.generate(keyAlgorithm)
@@ -495,5 +624,108 @@ fun IdentityEditorScreen(
         )
     }
 
+    val action = exportAction
+    if (action != null) {
+        AlertDialog(
+            onDismissRequest = { exportAction = null },
+            title = { Text("Export private key?") },
+            text = {
+                Text(
+                    "This exposes the unencrypted private key outside GooseSSH. Anyone with it can authenticate as this identity. Continue?",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val key = privateKey.trim()
+                        exportAction = null
+                        if (key.isNotEmpty()) {
+                            if (action == "copy") {
+                                runCatching {
+                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Private key", key))
+                                }
+                                Toast.makeText(context, "Private key copied", Toast.LENGTH_SHORT).show()
+                            } else {
+                                runCatching {
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, key)
+                                    }
+                                    context.startActivity(Intent.createChooser(intent, "Share private key"))
+                                }.onFailure {
+                                    Toast.makeText(context, "No share target available", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    Text(if (action == "copy") "Copy" else "Share")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { exportAction = null }) { Text("Cancel") }
+            },
+        )
+    }
+}
 
+@Composable
+private fun ProtectionChoiceButton(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val border = BorderStroke(
+        width = if (selected) 2.dp else 1.dp,
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+    )
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = container,
+        contentColor = content,
+        border = border,
+        tonalElevation = if (selected) 0.dp else 1.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Selected",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                lineHeight = 15.sp,
+                color = if (selected) content.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
