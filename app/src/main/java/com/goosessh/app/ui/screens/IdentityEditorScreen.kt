@@ -141,7 +141,7 @@ fun IdentityEditorScreen(
     fun showDeviceBoundLockedToast() {
         Toast.makeText(
             context,
-            "Device-bound keys cannot be changed to another protection level. Generate a new key to replace it.",
+            "Device-bound keys can't change.\nGenerate a new key to switch.",
             Toast.LENGTH_LONG,
         ).show()
     }
@@ -154,7 +154,7 @@ fun IdentityEditorScreen(
         if (existingBiometricLocked && !enabled) {
             Toast.makeText(
                 context,
-                "Biometric-protected keys cannot be downgraded to Standard. Replace the key instead.",
+                "Protected keys can't downgrade.\nReplace the key to change.",
                 Toast.LENGTH_LONG,
             ).show()
             return
