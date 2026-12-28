@@ -25,6 +25,7 @@ for the parity plan.
 - **Security** — credentials encrypted at rest with AES-256-GCM using an Android Keystore key; unreadable secrets preserve their original ciphertext and state writes are atomic with ordered snapshots; biometric-protected private keys wrap existing keys at any time, while device-bound keys generate non-exportable hardware keys for SSH signing and are excluded from backups; passphrase-encrypted full backup export/import (PBKDF2-HMAC-SHA256 + AES-256-GCM) always prompts for biometrics on protected keys; known hosts verified per host/port with algorithm-change mismatch detection; optional biometric-only app lock and per-connection biometric gating (auto-lock timeout, strong-biometrics prompt, FLAG_SECURE); OSC 52 remote clipboard writes opt-in per host with a one-shot Allow notice.
 - **Settings** — app theme, terminal scheme/font/font-size/scrollback/right-Alt/bell mode, extra-key placement/visibility, app lock and recents privacy, encrypted backup export/import, known-hosts management, and searchable multi-select known-host removal.
 - **Home-screen widget** — resizable Glance widget for frequently used connections.
+- **Plugins & command history** — compile-time capability-based plugin framework (`com.goosessh.app.plugins`) with persisted enable/disable, deterministic exception-isolated hooks, private OSC claims, terminal input observation, lifecycle events, terminal action buttons, settings sections and full-screen routes. Built-in **Command History** plugin (disabled by default) stores redacted, encrypted, app-private SQLite command history, supports fuzzy search/filter, tap-to-insert and long-press run, per-host opt-out, output-based secret-prompt/`stty -echo`/`read -s` suppression, pause indicator, versioned JSON export/import with review, and reserves a signed agent-event verifier. See [`docs/plugins.md`](docs/plugins.md).
 
 Everything is local/offline in the MVP; the dead CloudSync/TeamShare/EC2/Pro/plugin backends and legacy JuiceSSH database import are intentionally not recreated.
 
@@ -84,6 +85,7 @@ app/src/main/java/com/goosessh/app/
   ssh/             TerminalSession: sshlib connection/auth/host-keys/port-forwards + termlib bridge
   ui/              AppRoot navigation, theme, shared components
   ui/screens/      Home, AddressBook (Hosts panel), Connection/Identity/Snippet/PortForward/KnownHosts editors, Terminal, Settings
+  plugins/         compile-time plugin API, host, Android environment, built-in history plugin
   ui/terminal/     terminal palettes and bundled font catalogue
 termlib/                     vendored ConnectBot termlib with two-anchor selection patch
 app/src/main/assets/fonts/   original JuiceSSH Nerd Font assets (see licenses in assets/licenses)

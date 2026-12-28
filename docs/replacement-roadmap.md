@@ -72,8 +72,11 @@ this document tracks what remains for full parity.
 - [ ] **Sync/backup replacement**: optional user-directed encrypted file sync; evaluate
       WebDAV/S3 or local export rather than recreating the dead Sonelli cloud.
 - [ ] **Share/team workflow replacement**: export/import encrypted connection-group bundles.
-- [ ] **Plugin/extension story**: document intent API or JS/AIDL extension contract only if
-      there is demand; do not recreate dead plugin store.
+- [x] **Plugin/extension story**: compile-time capability-based Kotlin plugin framework
+      (`com.goosessh.app.plugins`) with persisted enable/disable, exception isolation,
+      terminal input/OSC/lifecycle/UI seams and private plugin storage; no dynamic loading
+      or dead plugin store. Built-in command-history plugin (SQLite, redaction, search,
+      per-host opt-out, versioned JSON export/import) lives on top of it; see `docs/plugins.md`.
 - [ ] **EC2/cloud inventory import**: optional AWS read-only import if still wanted.
 - [x] **Terminal transcript save/share** to Storage Access Framework.
 - [x] **Command snippets**: snippet variables/templating, quick-run from a dedicated terminal

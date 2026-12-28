@@ -295,6 +295,7 @@ class TerminalEmulatorFactory {
             inlineImages: InlineImages = InlineImages.Off,
             @IntroducedAt("0.4.1") maxScrollbackLines: Int = DEFAULT_SCROLLBACK_LINES,
             @IntroducedAt("0.4.1") cursorStyle: CursorStyle = CursorStyle(),
+            onOscIntercept: ((command: Int, payload: String) -> Boolean)? = null,
         ): TerminalEmulator = TerminalEmulatorImpl(
             looper = looper,
             initialRows = initialRows,
@@ -311,6 +312,7 @@ class TerminalEmulatorFactory {
             inlineImages = inlineImages,
             maxScrollbackLines = maxScrollbackLines,
             cursorStyle = cursorStyle,
+            onOscIntercept = onOscIntercept,
         )
     }
 }
@@ -363,6 +365,7 @@ internal class TerminalEmulatorImpl(
     inlineImages: InlineImages = InlineImages.Off,
     maxScrollbackLines: Int = DEFAULT_SCROLLBACK_LINES,
     private val cursorStyle: CursorStyle = CursorStyle(),
+    private var onOscIntercept: ((command: Int, payload: String) -> Boolean)? = null,
 ) : TerminalEmulator,
     TerminalCallbacks {
 
@@ -647,6 +650,7 @@ internal class TerminalEmulatorImpl(
         onResize = null
         onClipboardCopy = null
         onProgressChange = null
+        onOscIntercept = null
         _snapshot.value = TerminalSnapshot.empty(0, 0).copy(cursorVisible = false, cursorBlink = false, sequenceNumber = ++sequenceNumber)
     }
 
@@ -1147,6 +1151,11 @@ internal class TerminalEmulatorImpl(
     }
 
     private fun onOscSequence(command: Int, payload: String, cursorRow: Int, cursorCol: Int): Int {
+        // Plugins may claim private OSC numbers; claimed sequences are delivered raw and
+        // stripped before GooseSSH's built-in OSC interpretation.
+        if (runCatching { onOscIntercept?.invoke(command, payload) == true }.getOrDefault(false)) {
+            return 1
+        }
         // Use the native cursor position from libvterm for OSC sequence processing
         val actions = synchronized(damageLock) {
             oscParser.parse(command, payload, cursorRow, cursorCol, cols)

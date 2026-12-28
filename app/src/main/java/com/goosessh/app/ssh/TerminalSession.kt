@@ -24,6 +24,8 @@ import com.goosessh.app.data.HostKeyRecord
 import com.goosessh.app.data.PortForward
 import com.goosessh.app.data.PortForwardMode
 import com.goosessh.app.data.SessionSpec
+import com.goosessh.app.plugins.PluginHost
+import com.goosessh.app.plugins.PluginSessionInfo
 import com.goosessh.app.ui.terminal.TerminalPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -122,6 +124,7 @@ class TerminalSession(
     palette: TerminalPalette,
     initialBellMode: Int = 0,
     maxScrollbackLines: Int = 5000,
+    private val pluginHost: PluginHost? = null,
 ) : AutoCloseable {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -133,6 +136,15 @@ class TerminalSession(
     private val transcriptLock = Any()
     private val transcript = TranscriptBuffer(MAX_TRANSCRIPT_BYTES)
     private val clipboardGate = RemoteClipboardGate(spec.allowRemoteClipboard)
+    private val pluginSession = PluginSessionInfo(
+        sessionId = spec.sessionKey,
+        hostConnectionId = spec.connectionId,
+        hostNickname = spec.nickname.ifBlank { spec.host },
+        host = spec.host,
+        port = spec.port,
+    )
+    private val lifecycleDisconnected = AtomicBoolean(false)
+    @Volatile private var lifecycleAuthenticated = false
 
     val isClosed: Boolean get() = closed.get()
 
@@ -186,6 +198,9 @@ class TerminalSession(
         autoDetectUrls = false,
         boldAsBright = true,
         maxScrollbackLines = maxScrollbackLines.coerceIn(500, 50_000),
+        onOscIntercept = { command, payload ->
+            pluginHost?.interceptOsc(pluginSession, command, payload.toByteArray(Charsets.UTF_8)) == true
+        },
     )
 
     init {
@@ -224,7 +239,7 @@ class TerminalSession(
         if (content.isEmpty()) return
         scope.launch {
             val session = sshSession ?: return@launch
-            runCatching { session.write((content + "\r").toByteArray(Charsets.UTF_8)) }
+            runCatching { writeToPty(session, (content + "\r").toByteArray(Charsets.UTF_8)) }
         }
     }
 
@@ -244,6 +259,22 @@ class TerminalSession(
     fun clearTerminal() {
         emulator.clearScreen()
         synchronized(transcriptLock) { transcript.clear() }
+    }
+
+    fun injectInput(bytes: ByteArray) {
+        if (!closed.get()) keyboardInput.trySend(bytes.copyOf())
+    }
+
+    private suspend fun writeToPty(session: SshSession, data: ByteArray) {
+        pluginHost?.dispatchTerminalInput(pluginSession, data)
+        session.write(data)
+    }
+
+    private fun notifyDisconnected(reason: String?) {
+        if (!lifecycleAuthenticated) return
+        if (lifecycleDisconnected.compareAndSet(false, true)) {
+            pluginHost?.dispatchSessionDisconnected(pluginSession, reason)
+        }
     }
 
     fun setStatsPreferences(
@@ -329,6 +360,7 @@ class TerminalSession(
     fun disconnect() {
         val active = client
         _status.value = SessionStatus.Disconnected("Disconnected")
+        notifyDisconnected("Disconnected")
         restartStatsPolling()
         scope.launch {
             stopPortForwards()
@@ -338,6 +370,7 @@ class TerminalSession(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        notifyDisconnected("Closed")
         val forwards = portForwarders.toList()
         portForwarders.clear()
         activeForwardIds.clear()
@@ -415,6 +448,8 @@ class TerminalSession(
                 return
             }
 
+            lifecycleAuthenticated = true
+            pluginHost?.dispatchSessionAuthenticated(pluginSession)
             val session = ssh.openSession()
             if (session == null) {
                 fail("Could not open an SSH session channel")
@@ -438,6 +473,7 @@ class TerminalSession(
                 return
             }
             _status.value = SessionStatus.Connected(spec.host, spec.port)
+            pluginHost?.dispatchSessionConnected(pluginSession)
             repository.markHostConnected(spec.host, spec.port)
             spec.connectionId?.let { connectionId ->
                 repository.markConnected(connectionId)
@@ -454,7 +490,7 @@ class TerminalSession(
             if (!snippet.isNullOrBlank()) {
                 scope.launch {
                     delay(450)
-                    runCatching { session.write((snippet.trimEnd() + "\r").toByteArray(Charsets.UTF_8)) }
+                    runCatching { writeToPty(session, (snippet.trimEnd() + "\r").toByteArray(Charsets.UTF_8)) }
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -697,13 +733,14 @@ class TerminalSession(
             try {
                 for (data in keyboardInput) {
                     if (closed.get()) break
-                    session.write(data)
+                    writeToPty(session, data)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
                 if (!closed.get() && _status.value is SessionStatus.Connected) {
                     _status.value = SessionStatus.Disconnected(e.message ?: "Connection closed")
+                    notifyDisconnected(e.message ?: "Connection closed")
                     restartStatsPolling()
                 }
             }
@@ -716,6 +753,7 @@ class TerminalSession(
                 for (chunk in session.stdout) {
                     if (closed.get()) break
                     recordTranscript(chunk)
+                    pluginHost?.dispatchTerminalOutput(pluginSession, chunk)
                     emulator.writeInput(chunk)
                 }
             } catch (cancelled: CancellationException) {
@@ -732,6 +770,7 @@ class TerminalSession(
                 for (chunk in session.stderr) {
                     if (closed.get()) break
                     recordTranscript(chunk)
+                    pluginHost?.dispatchTerminalOutput(pluginSession, chunk)
                     emulator.writeInput(chunk)
                 }
             } catch (cancelled: CancellationException) {
@@ -748,6 +787,7 @@ class TerminalSession(
             if (_status.value is SessionStatus.Connected) {
                 stopPortForwards()
                 _status.value = SessionStatus.Exited(exit)
+                notifyDisconnected("Exited")
                 restartStatsPolling()
             }
         }
@@ -761,6 +801,7 @@ class TerminalSession(
                 if (current is SessionStatus.Connected) {
                     stopPortForwards()
                     _status.value = SessionStatus.Disconnected(cause?.message ?: "Connection closed by remote host")
+                    notifyDisconnected(cause?.message ?: "Connection closed by remote host")
                     restartStatsPolling()
                 }
             }
@@ -1097,6 +1138,7 @@ class TerminalSession(
         val current = _status.value
         if (current is SessionStatus.Disconnected || current is SessionStatus.Failed) return
         _status.value = SessionStatus.Failed(message)
+        notifyDisconnected(message)
         restartStatsPolling()
     }
 

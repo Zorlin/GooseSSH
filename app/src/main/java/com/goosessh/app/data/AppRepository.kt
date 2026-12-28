@@ -698,6 +698,9 @@ class AppRepository internal constructor(
         put("lockAfterMinutes", settings.lockAfterMinutes)
         put("appLockEnabled", settings.appLockEnabled)
         put("hideInRecents", settings.hideInRecents)
+        put("pluginStates", JSONObject().apply {
+            settings.pluginStates.forEach { (id, enabled) -> put(id, enabled) }
+        })
     }
 
     private fun parseSettings(obj: JSONObject): AppSettings {
@@ -724,6 +727,11 @@ class AppRepository internal constructor(
             lockAfterMinutes = obj.optInt("lockAfterMinutes", 0).coerceAtLeast(0),
             appLockEnabled = obj.optBoolean("appLockEnabled", false) && !legacyPinOnlyLock,
             hideInRecents = obj.optBoolean("hideInRecents", false),
+            pluginStates = obj.optJSONObject("pluginStates")?.let { states ->
+                buildMap {
+                    states.keys().forEach { id -> put(id, states.optBoolean(id)) }
+                }
+            } ?: emptyMap(),
         )
     }
 }
