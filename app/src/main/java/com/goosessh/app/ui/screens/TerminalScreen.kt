@@ -1433,10 +1433,16 @@ private fun RowScope.KeyButton(
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
+        val glyphSize = when (label) {
+            "↑", "↓", "←", "→" -> 20.sp
+            "⌨" -> 16.sp
+            "/", "|", "-" -> 14.sp
+            else -> 12.sp
+        }
         Text(
             text = label,
             color = contentColor,
-            fontSize = 11.sp,
+            fontSize = glyphSize,
             fontWeight = if (active || emphasis) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
