@@ -1,0 +1,87 @@
+package com.goosessh.app.plugins.history
+
+data class RedactionResult(
+    val command: String,
+    val redacted: Boolean,
+)
+
+/**
+ * Best-effort redaction of common secret shapes before commands are persisted or
+ * exported. This is not a guarantee: unknown secret formats can still slip through.
+ */
+object SecretRedactor {
+    private val pemPattern = Regex(
+        "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
+    )
+    private val urlCredentials = Regex("([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\\s:@]+):([^@\\s/]+)@")
+    private val bearer = Regex("(?i)\\b(Bearer)\\s+[A-Za-z0-9._~+/=-]{8,}")
+    private val tokenPatterns = listOf(
+        Regex("\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\\b"),
+        Regex("\\bgithub_pat_[A-Za-z0-9_]{20,}\\b"),
+        Regex("\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b"),
+        Regex("\\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\\b"),
+        Regex("\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b"),
+        Regex("\\bAIza[0-9A-Za-z_-]{30,}\\b"),
+    )
+    private val envAssignment = Regex(
+        "(?i)\\b([A-Z][A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASS|API_KEY|PRIVATE_KEY)[A-Z0-9_]*)=(\"[^\"]*\"|'[^']*'|[^\\s]+)",
+    )
+    private val longPasswordArg = Regex("(^|\\s)--password(?:=|\\s+)(\"[^\"]*\"|'[^']*'|[^\\s]+)")
+    private val shortPasswordSeparated = Regex("(^|\\s)-p\\s+(\"[^\"]*\"|'[^']*'|[^\\s]+)")
+    private val shortPasswordAttached = Regex("(^|\\s)-p([^\\s=:\"']+)")
+
+    fun redact(command: String): RedactionResult {
+        var result = command
+
+        result = pemPattern.replace(result) { match ->
+            if (match.value.startsWith("-----BEGIN")) "[REDACTED_PEM]" else match.value
+        }
+        result = urlCredentials.replace(result) { match ->
+            "${match.groupValues[1]}${match.groupValues[2]}:[REDACTED]@"
+        }
+        result = bearer.replace(result) { match ->
+            "${match.groupValues[1]} [REDACTED]"
+        }
+        for (pattern in tokenPatterns) {
+            result = pattern.replace(result, "[REDACTED]")
+        }
+        result = envAssignment.replace(result) { match ->
+            val key = match.groupValues[1]
+            if (match.value.startsWith("$key=") && keyAllowsRedaction(key)) {
+                "$key=[REDACTED]"
+            } else {
+                match.value
+            }
+        }
+        result = longPasswordArg.replace(result) { match ->
+            val prefix = match.groupValues[1]
+            "$prefix--password=[REDACTED]"
+        }
+        result = shortPasswordSeparated.replace(result) { match ->
+            val prefix = match.groupValues[1]
+            val value = match.groupValues[2].trim('"', '\'')
+            if (isPortLike(value)) {
+                match.value
+            } else {
+                "$prefix-p [REDACTED]"
+            }
+        }
+        result = shortPasswordAttached.replace(result) { match ->
+            val prefix = match.groupValues[1]
+            val value = match.groupValues[2]
+            if (isPortLike(value)) {
+                match.value
+            } else {
+                "${prefix}-p[REDACTED]"
+            }
+        }
+        return RedactionResult(result, result != command)
+    }
+
+    private fun keyAllowsRedaction(key: String): Boolean = key.uppercase().let {
+        it.contains("SECRET") || it.contains("TOKEN") || it.contains("PASSWORD") ||
+            it.contains("PASS") || it.contains("API_KEY") || it.contains("PRIVATE_KEY")
+    }
+
+    private fun isPortLike(value: String): Boolean = Regex("\\d+(?::\\d+)?").matches(value)
+}
