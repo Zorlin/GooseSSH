@@ -70,6 +70,7 @@ fun HomeScreen(
     repository: AppRepository,
     onOpenConnections: () -> Unit,
     onOpenTerminal: (SessionSpec) -> Unit,
+    onOpenActiveSession: (SessionSpec) -> Unit,
     onOpenConnection: (String) -> Unit,
     onOpenSnippets: () -> Unit,
     onOpenPortForwards: () -> Unit,
@@ -170,7 +171,7 @@ fun HomeScreen(
                     ActiveSessionCard(
                         session = session,
                         isBackground = key in backgroundedKeys,
-                        onOpen = { onOpenTerminal(session.spec) },
+                        onOpen = { onOpenActiveSession(session.spec) },
                         onClose = { sessionManager.close(key) },
                     )
                 }

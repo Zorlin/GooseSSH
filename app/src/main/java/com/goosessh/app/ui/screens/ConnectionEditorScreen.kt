@@ -37,8 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.goosessh.app.data.AppRepository
+import com.goosessh.app.data.BiometricAuth
 import com.goosessh.app.data.ConnectionProfile
 import com.goosessh.app.ui.components.ConnectionIconBadge
 import com.goosessh.app.ui.components.ConnectionIconCatalog
@@ -48,6 +50,7 @@ import com.goosessh.app.ui.components.GooseTopBar
 import com.goosessh.app.ui.components.SecretTextField
 import com.goosessh.app.ui.components.SectionTitle
 import com.goosessh.app.ui.components.TextPromptDialog
+import com.goosessh.app.ui.components.rememberBiometricAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,6 +81,9 @@ fun ConnectionEditorScreen(
     var showUptimeStat by remember(connectionId) { mutableStateOf(existing?.showUptimeStat ?: false) }
     var showNetworkStat by remember(connectionId) { mutableStateOf(existing?.showNetworkStat ?: false) }
     var allowRemoteClipboard by remember(connectionId) { mutableStateOf(existing?.allowRemoteClipboard ?: false) }
+    var requireBiometricUnlock by remember(connectionId) {
+        mutableStateOf(existing?.requireBiometricUnlock ?: false)
+    }
     var iconKind by remember(connectionId) { mutableStateOf(existing?.iconKind ?: "default") }
     var iconValue by remember(connectionId) { mutableStateOf(existing?.iconValue.orEmpty()) }
     var iconColorArgb by remember(connectionId) { mutableStateOf(existing?.iconColorArgb) }
@@ -89,6 +95,8 @@ fun ConnectionEditorScreen(
     val identity = state.identities.firstOrNull { it.id == identityId }
     val selectedSnippet = state.snippets.firstOrNull { it.id == runSnippetId }
     val context = LocalContext.current
+    val fragmentActivity = context as? FragmentActivity
+    val biometricAvailable = rememberBiometricAvailable(fragmentActivity)
     val scope = rememberCoroutineScope()
     val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -133,6 +141,7 @@ fun ConnectionEditorScreen(
                     showUptimeStat = showUptimeStat,
                     showNetworkStat = showNetworkStat,
                     allowRemoteClipboard = allowRemoteClipboard,
+                    requireBiometricUnlock = requireBiometricUnlock,
                     iconKind = iconKind,
                     iconValue = iconValue,
                     iconColorArgb = iconColorArgb,
@@ -321,7 +330,26 @@ fun ConnectionEditorScreen(
                 ),
             )
 
-            SectionTitle("Terminal security")
+            SectionTitle("Security")
+            SettingToggleRow(
+                title = "Require biometric unlock",
+                subtitle = if (biometricAvailable || requireBiometricUnlock) {
+                    "Ask for fingerprint or face before opening a session to this host"
+                } else {
+                    "Set up a fingerprint or face unlock in Android settings first"
+                },
+                checked = requireBiometricUnlock,
+                enabled = biometricAvailable || requireBiometricUnlock,
+                onCheckedChange = { requireBiometricUnlock = it },
+            )
+            if (!biometricAvailable && !requireBiometricUnlock) {
+                OutlinedButton(
+                    onClick = {
+                        runCatching { context.startActivity(BiometricAuth.enrollmentIntent()) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Open biometric settings") }
+            }
             SettingToggleRow(
                 title = "Allow remote clipboard (OSC 52)",
                 subtitle = "Let programs running on this host replace your device clipboard. Off by default.",
@@ -421,18 +449,20 @@ private fun SettingToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = if (enabled) onCheckedChange else null,
+            enabled = enabled,
         )
         Column(modifier = Modifier.padding(start = 4.dp)) {
             Text(

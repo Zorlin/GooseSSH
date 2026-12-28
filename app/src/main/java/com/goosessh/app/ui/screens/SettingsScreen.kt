@@ -31,7 +31,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,9 +43,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.goosessh.app.GooseApp
 import com.goosessh.app.data.AppRepository
@@ -59,6 +55,7 @@ import com.goosessh.app.ui.components.ConfirmDialog
 import com.goosessh.app.ui.components.DropdownSelector
 import com.goosessh.app.ui.components.GooseTopBar
 import com.goosessh.app.ui.components.SectionTitle
+import com.goosessh.app.ui.components.rememberBiometricAvailable
 import com.goosessh.app.ui.terminal.terminalFontById
 import com.goosessh.app.ui.terminal.terminalFontOptions
 import com.goosessh.app.ui.terminal.terminalPalettes
@@ -90,19 +87,7 @@ fun SettingsScreen(
     var pendingBackupJson by remember { mutableStateOf<String?>(null) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
     var appLockBusy by remember { mutableStateOf(false) }
-    var biometricAvailable by remember(fragmentActivity) {
-        mutableStateOf(fragmentActivity?.let(BiometricAuth::isAvailable) == true)
-    }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, fragmentActivity) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                biometricAvailable = fragmentActivity?.let(BiometricAuth::isAvailable) == true
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
+    val biometricAvailable = rememberBiometricAvailable(fragmentActivity)
 
     fun setAppLockEnabled(enable: Boolean) {
         if (appLockBusy) return
