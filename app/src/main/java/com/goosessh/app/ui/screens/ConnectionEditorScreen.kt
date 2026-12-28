@@ -268,7 +268,7 @@ fun ConnectionEditorScreen(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        text = "Tap the icon (or Choose) to pick a built-in icon, custom emoji, or upload an image/SVG.",
+                        text = "Tap the icon to pick a built-in icon, custom emoji, or upload an image/SVG.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
