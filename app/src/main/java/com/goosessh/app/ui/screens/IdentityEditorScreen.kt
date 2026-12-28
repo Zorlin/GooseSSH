@@ -9,9 +9,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -436,12 +438,14 @@ fun IdentityEditorScreen(
             }
             if (protectionEnabled) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ProtectionChoiceButton(
                         title = "Biometric",
-                        subtitle = "Fingerprint to use · backupable",
+                        subtitle = "Fingerprint unlock · backupable",
                         selected = keyProtection == KeyProtectionLevel.BIOMETRIC,
                         onClick = {
                             if (existingDeviceBound) {
@@ -450,11 +454,13 @@ fun IdentityEditorScreen(
                                 keyProtection = KeyProtectionLevel.BIOMETRIC
                             }
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                     )
                     ProtectionChoiceButton(
                         title = "Device bound",
-                        subtitle = "Hardware-only · no backups",
+                        subtitle = "Hardware key · no backups",
                         selected = keyProtection == KeyProtectionLevel.DEVICE_BOUND,
                         onClick = {
                             if (existingDeviceBound) {
@@ -468,7 +474,9 @@ fun IdentityEditorScreen(
                                 }
                             }
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                     )
                 }
                 Text(
@@ -724,7 +732,7 @@ private fun ProtectionChoiceButton(
     )
     Surface(
         onClick = onClick,
-        modifier = modifier.height(96.dp),
+        modifier = modifier,
         shape = RoundedCornerShape(16.dp),
         color = container,
         contentColor = content,
