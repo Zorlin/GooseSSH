@@ -285,17 +285,16 @@ fun KnownHostsScreen(
                                     Spacer(Modifier.width(12.dp))
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.Top,
-                                    ) {
+                                    Row(modifier = Modifier.fillMaxWidth()) {
                                         Text(
                                             text = "${record.host}:${record.port}",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .alignByBaseline(),
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
@@ -307,6 +306,7 @@ fun KnownHostsScreen(
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             },
                                             maxLines = 1,
+                                            modifier = Modifier.alignByBaseline(),
                                         )
                                     }
                                     Text(
