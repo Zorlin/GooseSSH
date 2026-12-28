@@ -71,6 +71,7 @@ class HistoryPlugin(
             optedOutHostIds = settings.optedOutHostIds
         }
         val repository = repositoryFactory(storage, codec)
+        runCatching { repository.sanitizeStored() }
         val capture = HistoryCaptureService(repository, policy)
         this.policy = policy
         this.repository = repository

@@ -61,6 +61,27 @@ class SqliteHistoryStore(private val databaseFile: File) : HistoryRawStore {
         }
     }
 
+    override fun update(row: HistoryRow): Boolean {
+        val db = open()
+        return try {
+            val values = ContentValues().apply {
+                put("session_id", row.sessionId)
+                put("host_connection_id", row.hostConnectionId)
+                put("host_label_nickname", row.hostLabelNickname)
+                put("command_cipher", row.commandCipher)
+                put("cwd", row.cwd)
+                put("exit_code", row.exitCode)
+                put("started_at", row.startedAt)
+                put("ended_at", row.endedAt)
+                put("source", row.source.name.lowercase())
+                put("redacted", if (row.redacted) 1 else 0)
+            }
+            db.update(TABLE, values, "id = ?", arrayOf(row.id)) > 0
+        } finally {
+            db.close()
+        }
+    }
+
     override fun allRows(): List<HistoryRow> {
         val db = open()
         return try {

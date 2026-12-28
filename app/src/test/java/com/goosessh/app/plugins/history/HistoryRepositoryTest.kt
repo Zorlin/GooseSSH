@@ -24,6 +24,12 @@ class HistoryRepositoryTest {
             return true
         }
 
+        override fun update(row: HistoryRow): Boolean {
+            if (!rows.containsKey(row.id)) return false
+            rows[row.id] = row
+            return true
+        }
+
         override fun allRows(): List<HistoryRow> = rows.values.toList()
         override fun clear() = rows.clear()
     }
@@ -153,6 +159,29 @@ class HistoryRepositoryTest {
         val exported = repo.exportJson(sanitize = true)
         assertFalse(exported.contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"))
         assertTrue(exported.contains("[REDACTED]"))
+    }
+
+    @Test
+    fun sanitizeStoredRewritesExistingSecretRowsAndReportsOnlyChangedRows() {
+        val raw = FakeRawStore()
+        val repo = HistoryRepository(raw, FakeCodec())
+        repo.add(record(id = "a", command = "mysql -p12345678 -u root"))
+        repo.add(record(id = "b", command = "mkdir -p /srv/goose"))
+        repo.add(record(id = "c", command = "curl -u user:pass https://example.com"))
+
+        val changed = repo.sanitizeStored()
+        assertEquals(2, changed)
+        assertEquals("enc:mysql -p[REDACTED] -u root", raw.rows.getValue("a").commandCipher)
+        assertTrue(raw.rows.getValue("a").redacted)
+        assertEquals("enc:mkdir -p /srv/goose", raw.rows.getValue("b").commandCipher)
+        assertFalse(raw.rows.getValue("b").redacted)
+        assertEquals("enc:curl -u user:[REDACTED] https://example.com", raw.rows.getValue("c").commandCipher)
+        assertTrue(raw.rows.getValue("c").redacted)
+        assertEquals(0, repo.sanitizeStored())
+        assertEquals(
+            listOf("mysql -p[REDACTED] -u root", "mkdir -p /srv/goose", "curl -u user:[REDACTED] https://example.com"),
+            repo.all().map { it.command },
+        )
     }
 
     @Test

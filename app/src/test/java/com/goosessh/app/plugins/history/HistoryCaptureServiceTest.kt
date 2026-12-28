@@ -22,6 +22,13 @@ class HistoryCaptureServiceTest {
             rows[row.id] = row
             return true
         }
+
+        override fun update(row: HistoryRow): Boolean {
+            if (!rows.containsKey(row.id)) return false
+            rows[row.id] = row
+            return true
+        }
+
         override fun allRows(): List<HistoryRow> = rows.values.toList()
         override fun clear() = rows.clear()
     }
@@ -34,23 +41,46 @@ class HistoryCaptureServiceTest {
         port = 22,
     )
 
-    @Test
-    fun capturesOnlyAfterAuthReconstructsLineAndRedacts() {
+    private class Fixture(clock: () -> Long = { 1000L }) {
         val store = FakeStore()
         val repo = HistoryRepository(store, FakeCodec())
         val policy = CapturePolicy()
-        var now = 1000L
-        val service = HistoryCaptureService(repo, policy, clock = { now })
+        val service = HistoryCaptureService(repo, policy, clock = clock)
+    }
+
+    private fun Fixture.type(text: String) {
+        service.onInput(session, text.toByteArray())
+    }
+
+    private fun Fixture.echo(text: String) {
+        service.onOutput(session, text.toByteArray())
+    }
+
+    private fun Fixture.submit(command: String, echoed: String? = command) {
+        type("$command\r")
+        if (echoed != null) echo("$echoed\r\n")
+    }
+
+    @Test
+    fun capturesOnlyAfterAuthReconstructsEchoedLineAndRedacts() {
+        val fixture = Fixture { now }
+        val service = fixture.service
+        val repo = fixture.repo
 
         // Before auth the hook is fail-closed.
-        service.onInput(session, "echo hidden\r".toByteArray())
+        fixture.type("echo hidden\r")
+        fixture.echo("echo hidden\r\n")
         assertTrue(repo.all().isEmpty())
 
         service.onSessionAuthenticated(session)
-        service.onInput(session, "curl -H 'Authorization: Bearer abcdefghijklmnop' http://x".toByteArray())
-        service.onInput(session, byteArrayOf(0x7f))
+        fixture.type("curl -H 'Authorization: Bearer abcdefghijklmnop' http://x")
+        fixture.echo("curl -H 'Authorization: Bearer abcdefghijklmnop' http://x")
+        fixture.service.onInput(session, byteArrayOf(0x7f))
+        fixture.echo("\b \b")
         now = 1200L
-        service.onInput(session, "\r".toByteArray())
+        fixture.type("\r")
+        fixture.echo("\r\n")
+
         val record = repo.all().single()
         assertEquals(
             "curl -H 'Authorization: Bearer [REDACTED]' http://",
@@ -65,129 +95,159 @@ class HistoryCaptureServiceTest {
         assertEquals(HistorySource.TERMINAL, record.source)
     }
 
-@Test
-    fun outputRecognisedSecretPromptsAndEchoDisabledCommandsAreFailClosed() {
-        val store = FakeStore()
-        val repo = HistoryRepository(store, FakeCodec())
-        val policy = CapturePolicy()
-        val service = HistoryCaptureService(repo, policy, clock = { 1000L })
-        service.onSessionAuthenticated(session)
-
-        // Prompt detection with ANSI colouring pauses before the secret line is typed.
-        service.onOutput(session, "\u001b[33m[sudo] password for wings: \u001b[0m".toByteArray())
-        assertEquals(setOf(CapturePauseReason.INTERACTIVE_SECRET_PROMPT), policy.status(session).reasons)
-        service.onInput(session, "supersecret\r".toByteArray())
-        assertTrue(repo.all().isEmpty())
-        assertTrue(policy.isRecording(session))
-
-        // Normal command after the prompt is captured again.
-        service.onInput(session, "ls -la\r".toByteArray())
-        assertEquals(listOf("ls -la"), repo.all().map { it.command })
-
-        // Echo-disabled commands pause capture until echo is restored; the secret line is never stored.
-        service.onInput(session, "stty -echo\r".toByteArray())
-        assertEquals(setOf(CapturePauseReason.ECHO_DISABLED), policy.status(session).reasons)
-        service.onInput(session, "typed-without-echo\r".toByteArray())
-        assertFalse(repo.all().any { it.command == "typed-without-echo" })
-        service.onInput(session, "stty echo\r".toByteArray())
-        assertTrue(policy.isRecording(session))
-        service.onInput(session, "pwd\r".toByteArray())
-        assertEquals(listOf("ls -la", "stty -echo", "pwd"), repo.all().map { it.command })
-
-        // read -s consumes the next line as secret input without recording it.
-        service.onInput(session, "read -s -p 'PIN: ' pin\r".toByteArray())
-        service.onInput(session, "1234\r".toByteArray())
-        assertFalse(repo.all().any { it.command == "1234" })
-        service.onInput(session, "whoami\r".toByteArray())
-        assertEquals("whoami", repo.all().last().command)
-    }
+    private var now = 1000L
 
     @Test
-    fun outputSuppressesPromptsWhereSecretWordAppearsInsideTheLastLine() {
+    fun blankedInputIsDiscardedRegardlessOfPromptText() {
         val prompts = listOf(
+            "Password: ",
             "wings@ember's password: ",
             "New password: ",
             "Password for 'https://example.com': ",
             "\u001b[1mEnter PIN:\u001b[0m ",
-            "Re-enter passphrase: ",
+            "Contraseña: ",
+            "",
         )
         for (prompt in prompts) {
-            val store = FakeStore()
-            val repo = HistoryRepository(store, FakeCodec())
-            val policy = CapturePolicy()
-            val service = HistoryCaptureService(repo, policy, clock = { 1000L })
-            service.onSessionAuthenticated(session)
+            val fixture = Fixture()
+            fixture.service.onSessionAuthenticated(session)
 
-            service.onOutput(session, prompt.toByteArray())
-            assertEquals(
-                "Expected prompt to pause capture: $prompt",
-                setOf(CapturePauseReason.INTERACTIVE_SECRET_PROMPT),
-                policy.status(session).reasons,
-            )
-            service.onInput(session, "s3cr3t-value\r".toByteArray())
-            assertTrue("Secret input was stored for prompt: $prompt", repo.all().isEmpty())
+            // Prompt is displayed, then the remote stops echoing input; no echo of the secret arrives.
+            fixture.echo(prompt)
+            fixture.type("s3cr3t-value\r")
+            fixture.echo("\r\n")
+            assertTrue("Secret input was stored for prompt: $prompt", fixture.repo.all().isEmpty())
 
-            // Enter clears the prompt and normal capture resumes.
-            service.onInput(session, "pwd\r".toByteArray())
-            assertEquals(listOf("pwd"), repo.all().map { it.command })
+            // A normally echoed command after the blanked prompt is captured again.
+            fixture.submit("pwd")
+            assertEquals(listOf("pwd"), fixture.repo.all().map { it.command })
         }
     }
 
     @Test
-    fun outputWithoutSecretWordsDoesNotPauseCapture() {
-        val store = FakeStore()
-        val repo = HistoryRepository(store, FakeCodec())
-        val policy = CapturePolicy()
-        val service = HistoryCaptureService(repo, policy, clock = { 1000L })
-        service.onSessionAuthenticated(session)
+    fun echoedCommandsAreCapturedEvenAfterColonPromptText() {
+        val fixture = Fixture()
+        fixture.service.onSessionAuthenticated(session)
 
-        service.onOutput(session, "Last login: Mon Dec 28 10:00:00\nBuild complete: ok\n".toByteArray())
-        assertTrue(policy.isRecording(session))
-        service.onInput(session, "whoami\r".toByteArray())
-        assertEquals(listOf("whoami"), repo.all().map { it.command })
+        fixture.echo("Build complete: ok\nwings@ember's password: ")
+        fixture.type("whoami")
+        fixture.echo("whoami")
+        fixture.type("\r")
+        fixture.echo("\r\n")
+
+        assertEquals(listOf("whoami"), fixture.repo.all().map { it.command })
+    }
+
+    @Test
+    fun capturesEchoedCommandsWithAnsiColoringAndPastedMultipleLines() {
+        val fixture = Fixture()
+        fixture.service.onSessionAuthenticated(session)
+
+        fixture.type("git status\r")
+        fixture.echo("\u001b[32mgit status\u001b[0m\r\n")
+        fixture.type("echo one\recho two\r")
+        fixture.echo("echo one\r\necho two\r\n")
+
+        assertEquals(
+            listOf("git status", "echo one", "echo two"),
+            fixture.repo.all().map { it.command },
+        )
+    }
+
+    @Test
+    fun capturesRecalledCommandEchoedAfterAShellPromptRedraw() {
+        val fixture = Fixture()
+        fixture.service.onSessionAuthenticated(session)
+
+        fixture.submit("echo hi")
+        fixture.type("\u001b[A")
+        fixture.echo("\ruser@host:~$ echo hi")
+        fixture.type("\r")
+        fixture.echo("\r\n")
+
+        assertEquals(listOf("echo hi", "echo hi"), fixture.repo.all().map { it.command })
+    }
+
+    @Test
+    fun unverifiedPendingCommandIsDiscardedOnDisconnect() {
+        val fixture = Fixture()
+        fixture.service.onSessionAuthenticated(session)
+
+        fixture.type("rm -rf /tmp/nope\r")
+        // No echo output arrived before disconnect.
+        fixture.service.onSessionDisconnected(session.sessionId)
+        assertTrue(fixture.repo.all().isEmpty())
+    }
+
+    @Test
+    fun echoDisabledAndReadSecretCommandsRemainFailClosed() {
+        val fixture = Fixture()
+        fixture.service.onSessionAuthenticated(session)
+
+        fixture.submit("ls -la")
+
+        // stty -echo disables capture until stty echo, and the secret line is never stored.
+        fixture.submit("stty -echo")
+        assertEquals(setOf(CapturePauseReason.ECHO_DISABLED), fixture.policy.status(session).reasons)
+        fixture.type("typed-without-echo\r")
+        assertFalse(fixture.repo.all().any { it.command == "typed-without-echo" })
+        fixture.type("stty echo\r")
+        assertTrue(fixture.policy.isRecording(session))
+        fixture.submit("pwd")
+        assertEquals(listOf("ls -la", "stty -echo", "pwd"), fixture.repo.all().map { it.command })
+
+        // read -s consumes the next line as secret input without recording it.
+        fixture.submit("read -s -p 'PIN: ' pin")
+        fixture.type("1234\r")
+        assertFalse(fixture.repo.all().any { it.command == "1234" })
+        fixture.submit("whoami")
+        assertEquals("whoami", fixture.repo.all().last().command)
     }
 
     @Test
     fun perHostOptOutAndPauseStatesSuppressCaptureAndResetDraft() {
-        val store = FakeStore()
-        val repo = HistoryRepository(store, FakeCodec())
-        val policy = CapturePolicy()
-        val service = HistoryCaptureService(repo, policy, clock = { 5000L })
+        val fixture = Fixture(clock = { 5000L })
+        val service = fixture.service
+        val policy = fixture.policy
+        val repo = fixture.repo
         service.onSessionAuthenticated(session)
 
         service.setHostOptedOut("host-1", true)
         assertEquals(setOf(CapturePauseReason.HOST_OPT_OUT), policy.status(session).reasons)
-        service.onInput(session, "should not record\r".toByteArray())
+        fixture.type("should not record\r")
+        fixture.echo("should not record\r\n")
         assertTrue(repo.all().isEmpty())
 
         service.setHostOptedOut("host-1", false)
         assertTrue(policy.isRecording(session))
         service.setCaptureEnabled(false)
         assertEquals(setOf(CapturePauseReason.CAPTURE_DISABLED), policy.status(session).reasons)
-        service.onInput(session, "also hidden\r".toByteArray())
+        fixture.type("also hidden\r")
+        fixture.echo("also hidden\r\n")
         assertTrue(repo.all().isEmpty())
 
         service.setCaptureEnabled(true)
         service.setManualPaused(true)
         assertFalse(policy.isRecording(session))
-        service.onInput(session, "paused\r".toByteArray())
+        fixture.type("paused\r")
+        fixture.echo("paused\r\n")
         assertTrue(repo.all().isEmpty())
 
         service.setManualPaused(false)
-        service.onInput(session, "recorded\r".toByteArray())
+        fixture.submit("recorded")
         assertEquals(listOf("recorded"), repo.all().map { it.command })
 
         // Explicit echo-disabled / secret-prompt safety signals are fail-closed.
         service.setEchoDisabled(session.sessionId, true)
-        service.onInput(session, "secret\r".toByteArray())
+        fixture.type("secret\r")
         assertEquals(1, repo.all().size)
         service.setEchoDisabled(session.sessionId, false)
         service.setInteractiveSecretPrompt(session.sessionId, true)
-        service.onInput(session, "secret2\r".toByteArray())
+        fixture.type("secret2\r")
         assertEquals(1, repo.all().size)
         service.setInteractiveSecretPrompt(session.sessionId, false)
         service.onSessionDisconnected(session.sessionId)
-        service.onInput(session, "after disconnect\r".toByteArray())
-        assertEquals(1, repo.all().size)
+        fixture.type("after disconnect\r")
+        assertTrue(repo.all().size == 1)
     }
 }
