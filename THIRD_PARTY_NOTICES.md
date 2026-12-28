@@ -9,8 +9,8 @@ The project builds on the following open-source components:
   libraries under their respective open-source licences.
 - **ConnectBot termlib** (`org.connectbot:termlib` 0.5.1, Apache License 2.0) — Jetpack
   Compose terminal component backed by **libvterm** (MIT, Paul Evans). Vendored locally
-  under `termlib/` with a small selection-gesture patch for two-phase anchor placement
-  and live preview reversing.
+  under `termlib/` with small selection/gesture/IME patches; upstream artifact and JNI
+  library hashes are documented in [`termlib/VENDORED.md`](termlib/VENDORED.md).
 - **AndroidX / Jetpack Compose / Material 3** (Apache License 2.0).
 - **Kotlin** and **kotlinx.coroutines** (Apache License 2.0).
 - **Terminal fonts** copied from the original JuiceSSH 3.2.2 APK assets: Cascadia Code,
