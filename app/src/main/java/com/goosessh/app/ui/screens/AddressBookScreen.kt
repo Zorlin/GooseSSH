@@ -101,7 +101,7 @@ fun AddressBookScreen(
 
     Scaffold(
         topBar = {
-            GooseTopBar(title = "Address book", onBack = onBack)
+            GooseTopBar(title = "Hosts", onBack = onBack)
         },
         floatingActionButton = {
             FloatingActionButton(
