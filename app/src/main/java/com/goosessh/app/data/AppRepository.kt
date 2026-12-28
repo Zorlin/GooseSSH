@@ -685,6 +685,10 @@ class AppRepository internal constructor(
         put("rightAltMode", settings.rightAltMode)
         put("scrollbackLines", settings.scrollbackLines)
         put("lockAfterMinutes", settings.lockAfterMinutes)
+        put("appLockEnabled", settings.appLockEnabled)
+        put("appLockPinHash", settings.appLockPinHash)
+        put("lockBiometric", settings.lockBiometric)
+        put("hideInRecents", settings.hideInRecents)
     }
 
     private fun parseSettings(obj: JSONObject): AppSettings {
@@ -705,7 +709,11 @@ class AppRepository internal constructor(
             bellMode = bellMode.coerceIn(0, 2),
             rightAltMode = obj.optInt("rightAltMode", 0).coerceIn(0, 1),
             scrollbackLines = obj.optInt("scrollbackLines", 5000).coerceIn(500, 50_000),
-            lockAfterMinutes = obj.optInt("lockAfterMinutes", 0),
+            lockAfterMinutes = obj.optInt("lockAfterMinutes", 0).coerceAtLeast(0),
+            appLockEnabled = obj.optBoolean("appLockEnabled", false),
+            appLockPinHash = obj.optString("appLockPinHash"),
+            lockBiometric = obj.optBoolean("lockBiometric", false),
+            hideInRecents = obj.optBoolean("hideInRecents", false),
         )
     }
 }

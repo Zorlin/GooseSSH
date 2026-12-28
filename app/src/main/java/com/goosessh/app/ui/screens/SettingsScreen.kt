@@ -44,9 +44,13 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.goosessh.app.GooseApp
 import com.goosessh.app.data.AppRepository
+import com.goosessh.app.data.BiometricAuth
 import com.goosessh.app.data.BiometricUnlockDuration
+import com.goosessh.app.data.PinHasher
 import com.goosessh.app.data.Secret
 import com.goosessh.app.ui.components.BackupPassphraseDialog
+import com.goosessh.app.ui.components.SetAppLockPinDialog
+import com.goosessh.app.ui.components.VerifyAppLockPinDialog
 import com.goosessh.app.ui.components.ConfirmDialog
 import com.goosessh.app.ui.components.DropdownSelector
 import com.goosessh.app.ui.components.GooseTopBar
@@ -81,6 +85,12 @@ fun SettingsScreen(
     var backupError by remember { mutableStateOf<String?>(null) }
     var pendingBackupJson by remember { mutableStateOf<String?>(null) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var showSetPin by remember { mutableStateOf(false) }
+    var changingPin by remember { mutableStateOf(false) }
+    var showDisablePin by remember { mutableStateOf(false) }
+    val biometricAvailable = remember(fragmentActivity) {
+        fragmentActivity?.let(BiometricAuth::isAvailable) == true
+    }
 
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
@@ -394,6 +404,74 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
+                    ToggleRow(
+                        title = "App lock",
+                        subtitle = "Require PIN or biometrics when opening or returning to GooseSSH",
+                        checked = settings.appLockEnabled,
+                        onChange = { enable ->
+                            if (enable) {
+                                changingPin = false
+                                showSetPin = true
+                            } else {
+                                showDisablePin = true
+                            }
+                        },
+                    )
+                    if (settings.appLockEnabled) {
+                        DropdownSelector(
+                            label = "Auto-lock after",
+                            selectedLabel = when (settings.lockAfterMinutes) {
+                                0 -> "Immediately"
+                                1 -> "1 minute"
+                                5 -> "5 minutes"
+                                15 -> "15 minutes"
+                                else -> "${settings.lockAfterMinutes} minutes"
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            options = listOf(
+                                0 to "Immediately",
+                                1 to "1 minute",
+                                5 to "5 minutes",
+                                15 to "15 minutes",
+                            ).map { (minutes, label) ->
+                                label to { repository.saveSettings(settings.copy(lockAfterMinutes = minutes)) }
+                            },
+                        )
+                        ToggleRow(
+                            title = "Unlock with biometrics",
+                            subtitle = if (biometricAvailable) {
+                                "Use fingerprint/face instead of PIN"
+                            } else {
+                                "No strong biometrics are enrolled on this device"
+                            },
+                            checked = settings.lockBiometric && biometricAvailable,
+                            enabled = biometricAvailable,
+                            onChange = { repository.saveSettings(settings.copy(lockBiometric = it)) },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    changingPin = true
+                                    showSetPin = true
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Change PIN") }
+                            OutlinedButton(
+                                onClick = { app.appLock.lockNow() },
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Lock now") }
+                        }
+                    }
+                    ToggleRow(
+                        title = "Hide content in recent apps",
+                        subtitle = "Blocks screenshots and recent-app previews (FLAG_SECURE)",
+                        checked = settings.hideInRecents,
+                        onChange = { repository.saveSettings(settings.copy(hideInRecents = it)) },
+                    )
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = "Known hosts",
                         style = MaterialTheme.typography.bodyLarge,
@@ -489,6 +567,44 @@ fun SettingsScreen(
                 }
             },
             onConfirm = { passphrase -> importBackup(passphrase) },
+        )
+    }
+
+    if (showSetPin) {
+        SetAppLockPinDialog(
+            title = if (changingPin) "Change app lock PIN" else "Set app lock PIN",
+            message = "Choose a 4–8 digit PIN. You will need it to unlock GooseSSH.",
+            onDismiss = {
+                showSetPin = false
+                changingPin = false
+            },
+            onConfirm = { pin ->
+                repository.saveSettings(
+                    settings.copy(
+                        appLockEnabled = true,
+                        appLockPinHash = PinHasher.create(pin),
+                    ),
+                )
+                app.appLock.syncEnabled(true)
+                showSetPin = false
+                changingPin = false
+            },
+        )
+    }
+
+    if (showDisablePin) {
+        VerifyAppLockPinDialog(
+            title = "Disable app lock",
+            message = "Enter your current PIN to disable the app lock.",
+            storedHash = settings.appLockPinHash,
+            onDismiss = { showDisablePin = false },
+            onVerified = {
+                repository.saveSettings(
+                    settings.copy(appLockEnabled = false, lockBiometric = false),
+                )
+                app.appLock.syncEnabled(false)
+                showDisablePin = false
+            },
         )
     }
 

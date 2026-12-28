@@ -121,6 +121,10 @@ data class AppSettings(
     val rightAltMode: Int = 0, // 0 = character modifier (AltGr), 1 = Meta
     val scrollbackLines: Int = 5000,
     val lockAfterMinutes: Int = 0,
+    val appLockEnabled: Boolean = false,
+    val appLockPinHash: String = "",
+    val lockBiometric: Boolean = false,
+    val hideInRecents: Boolean = false,
 )
 
 data class AppState(
