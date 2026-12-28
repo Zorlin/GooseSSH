@@ -1,0 +1,350 @@
+package com.goosessh.app.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.goosessh.app.data.AppRepository
+import com.goosessh.app.data.ConnectionProfile
+import com.goosessh.app.ui.components.DropdownSelector
+import com.goosessh.app.ui.components.GooseTopBar
+import com.goosessh.app.ui.components.SecretTextField
+import com.goosessh.app.ui.components.SectionTitle
+import com.goosessh.app.ui.components.TextPromptDialog
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ConnectionEditorScreen(
+    repository: AppRepository,
+    connectionId: String?,
+    onBack: () -> Unit,
+    onNewIdentity: () -> Unit,
+) {
+    val state by repository.state.collectAsStateWithLifecycle()
+    val existing = remember(connectionId) {
+        repository.state.value.connections.firstOrNull { it.id == connectionId }
+    }
+    var nickname by remember(connectionId) { mutableStateOf(existing?.nickname.orEmpty()) }
+    var host by remember(connectionId) { mutableStateOf(existing?.host.orEmpty()) }
+    var port by remember(connectionId) { mutableStateOf((existing?.port ?: 22).toString()) }
+    var identityId by remember(connectionId) { mutableStateOf(existing?.identityId) }
+    var selectedGroupIds by remember(connectionId) { mutableStateOf(existing?.groupIds?.toSet() ?: emptySet()) }
+    var runSnippetId by remember(connectionId) { mutableStateOf(existing?.runSnippetId) }
+    var backspaceMode by remember(connectionId) { mutableStateOf(existing?.backspaceMode ?: 0) }
+    var showCpuStat by remember(connectionId) { mutableStateOf(existing?.showCpuStat ?: true) }
+    var showRamStat by remember(connectionId) { mutableStateOf(existing?.showRamStat ?: true) }
+    var showLatencyStat by remember(connectionId) { mutableStateOf(existing?.showLatencyStat ?: true) }
+    var showLoadStat by remember(connectionId) { mutableStateOf(existing?.showLoadStat ?: false) }
+    var showUptimeStat by remember(connectionId) { mutableStateOf(existing?.showUptimeStat ?: false) }
+    var showNetworkStat by remember(connectionId) { mutableStateOf(existing?.showNetworkStat ?: false) }
+    var showGroupPrompt by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val identity = state.identities.firstOrNull { it.id == identityId }
+    val selectedSnippet = state.snippets.firstOrNull { it.id == runSnippetId }
+
+    fun save() {
+        val cleanHost = host.trim()
+        val cleanPort = port.toIntOrNull()
+        val cleanNickname = nickname.trim()
+        when {
+            cleanHost.isEmpty() -> error = "Host is required"
+            cleanPort == null || cleanPort !in 1..65535 -> error = "Port must be between 1 and 65535"
+            identityId == null -> error = "Choose an identity for this connection"
+            else -> {
+                error = null
+                val profile = (existing ?: ConnectionProfile()).copy(
+                    nickname = cleanNickname,
+                    host = cleanHost,
+                    port = cleanPort,
+                    identityId = identityId,
+                    groupIds = selectedGroupIds.toList(),
+                    runSnippetId = runSnippetId,
+                    backspaceMode = backspaceMode,
+                    showCpuStat = showCpuStat,
+                    showRamStat = showRamStat,
+                    showLatencyStat = showLatencyStat,
+                    showLoadStat = showLoadStat,
+                    showUptimeStat = showUptimeStat,
+                    showNetworkStat = showNetworkStat,
+                )
+                repository.saveConnection(profile)
+                onBack()
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            GooseTopBar(
+                title = if (existing == null) "New connection" else "Edit connection",
+                onBack = onBack,
+                actions = {
+                    TextButton(onClick = { save() }) { Text("Save") }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SectionTitle("Connection")
+            OutlinedTextField(
+                value = nickname,
+                onValueChange = { nickname = it },
+                label = { Text("Nickname (optional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = "Protocol: SSH",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = host,
+                onValueChange = { host = it },
+                label = { Text("Host / address") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = port,
+                onValueChange = { input -> port = input.filter { it.isDigit() }.take(5) },
+                label = { Text("Port") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            SectionTitle("Authentication")
+            DropdownSelector(
+                label = "Identity",
+                selectedLabel = identity?.displayName() ?: "Choose an identity",
+                modifier = Modifier.fillMaxWidth(),
+                options = buildList {
+                    add("No identity" to { identityId = null })
+                    state.identities.sortedBy { it.displayName().lowercase() }.forEach { item ->
+                        add(item.displayName() to { identityId = item.id })
+                    }
+                    add("Create new identity…" to {
+                        onNewIdentity()
+                    })
+                },
+            )
+            if (identity == null) {
+                Text(
+                    text = "Connections authenticate through an identity. Create or select one above.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                val summary = buildString {
+                    if (identity.username.isNotBlank()) append("User: ${identity.username}")
+                    val methods = buildList {
+                        if (identity.password.isNotBlank()) add("password")
+                        if (identity.privateKey.isNotBlank()) add("private key")
+                    }
+                    if (methods.isNotEmpty()) {
+                        if (isNotEmpty()) append("  ·  ")
+                        append(methods.joinToString(" + "))
+                    }
+                }
+                if (summary.isNotBlank()) {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            SectionTitle("Groups")
+            if (state.groups.isEmpty()) {
+                Text(
+                    text = "No groups yet. Groups let you organise connections and filter the address book.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    state.groups.forEach { group ->
+                        val selected = group.id in selectedGroupIds
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                selectedGroupIds = if (selected) {
+                                    selectedGroupIds - group.id
+                                } else {
+                                    selectedGroupIds + group.id
+                                }
+                            },
+                            label = { Text(group.name) },
+                        )
+                    }
+                }
+            }
+            OutlinedButton(onClick = { showGroupPrompt = true }) {
+                Text("New group")
+            }
+
+            SectionTitle("Advanced")
+            DropdownSelector(
+                label = "Run snippet on connect",
+                selectedLabel = selectedSnippet?.displayName() ?: "None",
+                modifier = Modifier.fillMaxWidth(),
+                options = buildList {
+                    add("None" to { runSnippetId = null })
+                    state.snippets.sortedBy { it.displayName().lowercase() }.forEach { snippet ->
+                        add(snippet.displayName() to { runSnippetId = snippet.id })
+                    }
+                },
+            )
+            DropdownSelector(
+                label = "Backspace mode",
+                selectedLabel = if (backspaceMode == 1) "Legacy (sends ^H)" else "Default (sends DEL)",
+                modifier = Modifier.fillMaxWidth(),
+                options = listOf(
+                    "Default (sends DEL)" to { backspaceMode = 0 },
+                    "Legacy (sends ^H)" to { backspaceMode = 1 },
+                ),
+            )
+
+            SectionTitle("Stats for nerds")
+            Text(
+                text = "Optional live applets in the terminal hostname ribbon. Metrics are collected over a separate SSH exec channel using standard Linux /proc files; nothing is installed on the host.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            StatToggleRow(
+                title = "CPU usage",
+                subtitle = "Tiny sparkline from /proc/stat",
+                checked = showCpuStat,
+                onCheckedChange = { showCpuStat = it },
+            )
+            StatToggleRow(
+                title = "RAM usage",
+                subtitle = "Memory use from /proc/meminfo",
+                checked = showRamStat,
+                onCheckedChange = { showRamStat = it },
+            )
+            StatToggleRow(
+                title = "Latency",
+                subtitle = "End-to-end SSH round-trip time",
+                checked = showLatencyStat,
+                onCheckedChange = { showLatencyStat = it },
+            )
+            StatToggleRow(
+                title = "Load average",
+                subtitle = "1-minute load average from /proc/loadavg",
+                checked = showLoadStat,
+                onCheckedChange = { showLoadStat = it },
+            )
+            StatToggleRow(
+                title = "Uptime",
+                subtitle = "Remote uptime from /proc/uptime",
+                checked = showUptimeStat,
+                onCheckedChange = { showUptimeStat = it },
+            )
+            StatToggleRow(
+                title = "Network throughput",
+                subtitle = "Combined RX/TX rate from /proc/net/dev",
+                checked = showNetworkStat,
+                onCheckedChange = { showNetworkStat = it },
+            )
+
+            error?.let {
+                Text(
+                    text = it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    if (showGroupPrompt) {
+        TextPromptDialog(
+            title = "New group",
+            label = "Group name",
+            onConfirm = { name ->
+                repository.addGroup(name)?.let { group ->
+                    selectedGroupIds = selectedGroupIds + group.id
+                }
+            },
+            onDismiss = { showGroupPrompt = false },
+        )
+    }
+}
+
+
+@Composable
+private fun StatToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
+        Column(modifier = Modifier.padding(start = 4.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
