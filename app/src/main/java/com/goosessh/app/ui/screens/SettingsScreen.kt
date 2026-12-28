@@ -31,6 +31,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,16 +44,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.goosessh.app.GooseApp
 import com.goosessh.app.data.AppRepository
 import com.goosessh.app.data.BiometricAuth
+import com.goosessh.app.data.BiometricPromptResult
 import com.goosessh.app.data.BiometricUnlockDuration
-import com.goosessh.app.data.PinHasher
 import com.goosessh.app.data.Secret
 import com.goosessh.app.ui.components.BackupPassphraseDialog
-import com.goosessh.app.ui.components.SetAppLockPinDialog
-import com.goosessh.app.ui.components.VerifyAppLockPinDialog
 import com.goosessh.app.ui.components.ConfirmDialog
 import com.goosessh.app.ui.components.DropdownSelector
 import com.goosessh.app.ui.components.GooseTopBar
@@ -87,11 +89,57 @@ fun SettingsScreen(
     var backupError by remember { mutableStateOf<String?>(null) }
     var pendingBackupJson by remember { mutableStateOf<String?>(null) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
-    var showSetPin by remember { mutableStateOf(false) }
-    var changingPin by remember { mutableStateOf(false) }
-    var showDisablePin by remember { mutableStateOf(false) }
-    val biometricAvailable = remember(fragmentActivity) {
-        fragmentActivity?.let(BiometricAuth::isAvailable) == true
+    var appLockBusy by remember { mutableStateOf(false) }
+    var biometricAvailable by remember(fragmentActivity) {
+        mutableStateOf(fragmentActivity?.let(BiometricAuth::isAvailable) == true)
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, fragmentActivity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                biometricAvailable = fragmentActivity?.let(BiometricAuth::isAvailable) == true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun setAppLockEnabled(enable: Boolean) {
+        if (appLockBusy) return
+        val activity = fragmentActivity
+        if (!biometricAvailable || activity == null) {
+            Toast.makeText(context, "Set up a fingerprint or face unlock first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        appLockBusy = true
+        scope.launch {
+            val result = BiometricAuth.authenticate(
+                activity = activity,
+                title = if (enable) "Enable app lock" else "Disable app lock",
+                subtitle = if (enable) {
+                    "Confirm biometrics to protect GooseSSH"
+                } else {
+                    "Confirm biometrics to turn off app lock"
+                },
+            )
+            appLockBusy = false
+            when (result) {
+                BiometricPromptResult.Success -> {
+                    repository.saveSettings(
+                        repository.state.value.settings.copy(appLockEnabled = enable),
+                    )
+                    app.appLock.syncEnabled(enable)
+                    Toast.makeText(
+                        context,
+                        if (enable) "App lock enabled" else "App lock disabled",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+                BiometricPromptResult.Cancelled -> Unit
+                is BiometricPromptResult.Failed ->
+                    Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     val createBackupLauncher = rememberLauncherForActivityResult(
@@ -194,7 +242,18 @@ fun SettingsScreen(
             pendingImportUri = null
             result.onSuccess {
                 app.biometricUnlockCache.clear()
-                Toast.makeText(context, "Encrypted backup imported", Toast.LENGTH_SHORT).show()
+                val restored = repository.state.value.settings
+                if (restored.appLockEnabled && !biometricAvailable) {
+                    repository.saveSettings(restored.copy(appLockEnabled = false))
+                    app.appLock.syncEnabled(false)
+                    Toast.makeText(
+                        context,
+                        "Encrypted backup imported. App lock was disabled because biometrics are unavailable on this device.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else {
+                    Toast.makeText(context, "Encrypted backup imported", Toast.LENGTH_SHORT).show()
+                }
             }.onFailure {
                 backupError = "Import failed: ${it.message ?: "unknown error"}"
                 Toast.makeText(context, backupError, Toast.LENGTH_LONG).show()
@@ -408,17 +467,23 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     ToggleRow(
                         title = "App lock",
-                        subtitle = "Require PIN or biometrics when opening or returning to GooseSSH",
-                        checked = settings.appLockEnabled,
-                        onChange = { enable ->
-                            if (enable) {
-                                changingPin = false
-                                showSetPin = true
-                            } else {
-                                showDisablePin = true
-                            }
+                        subtitle = if (biometricAvailable) {
+                            "Require fingerprint or face unlock when opening or returning to GooseSSH"
+                        } else {
+                            "Set up a fingerprint or face unlock in Android settings first"
                         },
+                        checked = settings.appLockEnabled,
+                        enabled = biometricAvailable && !appLockBusy,
+                        onChange = { enable -> setAppLockEnabled(enable) },
                     )
+                    if (!biometricAvailable) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching { context.startActivity(BiometricAuth.enrollmentIntent()) }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Open biometric settings") }
+                    }
                     if (settings.appLockEnabled) {
                         DropdownSelector(
                             label = "Auto-lock after",
@@ -439,33 +504,11 @@ fun SettingsScreen(
                                 label to { repository.saveSettings(settings.copy(lockAfterMinutes = minutes)) }
                             },
                         )
-                        ToggleRow(
-                            title = "Unlock with biometrics",
-                            subtitle = if (biometricAvailable) {
-                                "Use fingerprint/face instead of PIN"
-                            } else {
-                                "No strong biometrics are enrolled on this device"
-                            },
-                            checked = settings.lockBiometric && biometricAvailable,
-                            enabled = biometricAvailable,
-                            onChange = { repository.saveSettings(settings.copy(lockBiometric = it)) },
-                        )
-                        Row(
+                        OutlinedButton(
+                            onClick = { app.appLock.lockNow() },
+                            enabled = !appLockBusy,
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    changingPin = true
-                                    showSetPin = true
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) { Text("Change PIN") }
-                            OutlinedButton(
-                                onClick = { app.appLock.lockNow() },
-                                modifier = Modifier.weight(1f),
-                            ) { Text("Lock now") }
-                        }
+                        ) { Text("Lock now") }
                     }
                     ToggleRow(
                         title = "Hide content in recent apps",
@@ -569,44 +612,6 @@ fun SettingsScreen(
                 }
             },
             onConfirm = { passphrase -> importBackup(passphrase) },
-        )
-    }
-
-    if (showSetPin) {
-        SetAppLockPinDialog(
-            title = if (changingPin) "Change app lock PIN" else "Set app lock PIN",
-            message = "Choose a 4–8 digit PIN. You will need it to unlock GooseSSH.",
-            onDismiss = {
-                showSetPin = false
-                changingPin = false
-            },
-            onConfirm = { pin ->
-                repository.saveSettings(
-                    settings.copy(
-                        appLockEnabled = true,
-                        appLockPinHash = PinHasher.create(pin),
-                    ),
-                )
-                app.appLock.syncEnabled(true)
-                showSetPin = false
-                changingPin = false
-            },
-        )
-    }
-
-    if (showDisablePin) {
-        VerifyAppLockPinDialog(
-            title = "Disable app lock",
-            message = "Enter your current PIN to disable the app lock.",
-            storedHash = settings.appLockPinHash,
-            onDismiss = { showDisablePin = false },
-            onVerified = {
-                repository.saveSettings(
-                    settings.copy(appLockEnabled = false, lockBiometric = false),
-                )
-                app.appLock.syncEnabled(false)
-                showDisablePin = false
-            },
         )
     }
 

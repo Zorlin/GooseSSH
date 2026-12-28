@@ -33,8 +33,8 @@ this document tracks what remains for full parity.
       port forwards, known hosts, settings and icons (PBKDF2-HMAC-SHA256 + AES-256-GCM);
       biometric-locked keys require unlock to export.
 - Legacy JuiceSSH database/CloudSync import intentionally dropped — the old cloud is dead.
-- [x] **App security lock**: PIN + biometric unlock, auto-lock timeout, lockout counter,
-      hide terminal content in recents (`FLAG_SECURE` option).
+- [x] **App security lock**: biometric-only unlock via strong biometrics, auto-lock timeout,
+      hide terminal content in recents (`FLAG_SECURE` option); no in-app PIN.
 - [ ] **Port-forward UX**: bind/start failure notices and open-in-browser done; per-session
       live status, start/stop while connected, device proxy helper still open.
 - [x] **Terminal mouse input**: alternate-screen clicks, horizontal drags, velocity-sensitive
@@ -95,6 +95,7 @@ this document tracks what remains for full parity.
   Unlock Pro, and Bookclub (remote Sonelli API). Pro/CloudSync/TeamShare/Bookclub/Help URL
   are intentionally dropped from the MVP pending replacement decisions.
 - Original address-book tabs included Port Forwards; our Port Forwards tab matches that.
-- Original security lock used a numeric PIN with lockout; not yet rebuilt.
+- Original security lock used a numeric PIN with lockout; intentionally replaced with biometric-only
+  app lock (no in-app PIN).
 - Original Mosh/Telnet/Local connection types remain enum placeholders in the model.
 - Legacy JuiceSSH database/CloudSync import is intentionally dropped; old cloud services are dead.

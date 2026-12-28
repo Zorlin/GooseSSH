@@ -686,8 +686,6 @@ class AppRepository internal constructor(
         put("scrollbackLines", settings.scrollbackLines)
         put("lockAfterMinutes", settings.lockAfterMinutes)
         put("appLockEnabled", settings.appLockEnabled)
-        put("appLockPinHash", settings.appLockPinHash)
-        put("lockBiometric", settings.lockBiometric)
         put("hideInRecents", settings.hideInRecents)
     }
 
@@ -699,6 +697,9 @@ class AppRepository internal constructor(
         } else {
             0
         }
+        // Old PIN-based app locks are intentionally not carried forward: app lock is
+        // biometric-only now, so a legacy PIN-only lock is disabled without a lockout.
+        val legacyPinOnlyLock = obj.has("appLockPinHash") && !obj.optBoolean("lockBiometric", false)
         return AppSettings(
             themeMode = obj.optInt("themeMode", 0),
             terminalThemeId = obj.optString("terminalThemeId", "dark"),
@@ -710,9 +711,7 @@ class AppRepository internal constructor(
             rightAltMode = obj.optInt("rightAltMode", 0).coerceIn(0, 1),
             scrollbackLines = obj.optInt("scrollbackLines", 5000).coerceIn(500, 50_000),
             lockAfterMinutes = obj.optInt("lockAfterMinutes", 0).coerceAtLeast(0),
-            appLockEnabled = obj.optBoolean("appLockEnabled", false),
-            appLockPinHash = obj.optString("appLockPinHash"),
-            lockBiometric = obj.optBoolean("lockBiometric", false),
+            appLockEnabled = obj.optBoolean("appLockEnabled", false) && !legacyPinOnlyLock,
             hideInRecents = obj.optBoolean("hideInRecents", false),
         )
     }
