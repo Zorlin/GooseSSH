@@ -110,6 +110,8 @@ fun IdentityEditorScreen(
     var protectionEnabled by remember(identityId) {
         mutableStateOf(existingProtection != KeyProtectionLevel.STANDARD)
     }
+    val existingDeviceBound = existing?.privateKey is Secret.DeviceBound
+    val existingBiometricLocked = existing?.privateKey is Secret.BiometricLocked
     var exportAction by remember { mutableStateOf<String?>(null) }
     var showLockKeyDialog by remember { mutableStateOf(false) }
     var lockingKey by remember { mutableStateOf(false) }
@@ -131,6 +133,37 @@ fun IdentityEditorScreen(
             }.onFailure {
                 error = "Could not read key file: ${it.message ?: "unknown error"}"
             }
+        }
+    }
+
+    fun showDeviceBoundLockedToast() {
+        Toast.makeText(
+            context,
+            "Device-bound keys cannot be changed to another protection level. Generate a new key to replace it.",
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
+    fun updateProtectionEnabled(enabled: Boolean) {
+        if (existingDeviceBound) {
+            showDeviceBoundLockedToast()
+            return
+        }
+        if (existingBiometricLocked && !enabled) {
+            Toast.makeText(
+                context,
+                "Biometric-protected keys cannot be downgraded to Standard. Replace the key instead.",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        protectionEnabled = enabled
+        if (enabled) {
+            if (keyProtection == KeyProtectionLevel.STANDARD) {
+                keyProtection = KeyProtectionLevel.BIOMETRIC
+            }
+        } else {
+            keyProtection = KeyProtectionLevel.STANDARD
         }
     }
 
@@ -166,6 +199,10 @@ fun IdentityEditorScreen(
         val cleanUsername = username.trim()
         if (cleanUsername.isEmpty()) {
             error = "Username is required"
+            return
+        }
+        if (keyProtection == KeyProtectionLevel.DEVICE_BOUND && deviceBoundKey == null) {
+            error = "Device bound keys must be generated on this device. Tap \"Generate key\" to replace this key."
             return
         }
         if (privateKey.isNotBlank()) {
@@ -376,17 +413,7 @@ fun IdentityEditorScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
-                        val enabled = !protectionEnabled
-                        protectionEnabled = enabled
-                        if (enabled) {
-                            if (keyProtection == KeyProtectionLevel.STANDARD) {
-                                keyProtection = KeyProtectionLevel.BIOMETRIC
-                            }
-                        } else {
-                            keyProtection = KeyProtectionLevel.STANDARD
-                        }
-                    }
+                    .clickable { updateProtectionEnabled(!protectionEnabled) }
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -404,16 +431,7 @@ fun IdentityEditorScreen(
                 }
                 Switch(
                     checked = protectionEnabled,
-                    onCheckedChange = { enabled ->
-                        protectionEnabled = enabled
-                        if (enabled) {
-                            if (keyProtection == KeyProtectionLevel.STANDARD) {
-                                keyProtection = KeyProtectionLevel.BIOMETRIC
-                            }
-                        } else {
-                            keyProtection = KeyProtectionLevel.STANDARD
-                        }
-                    },
+                    onCheckedChange = { enabled -> updateProtectionEnabled(enabled) },
                 )
             }
             if (protectionEnabled) {
@@ -425,7 +443,13 @@ fun IdentityEditorScreen(
                         title = "Biometric",
                         subtitle = "Fingerprint to use · backupable",
                         selected = keyProtection == KeyProtectionLevel.BIOMETRIC,
-                        onClick = { keyProtection = KeyProtectionLevel.BIOMETRIC },
+                        onClick = {
+                            if (existingDeviceBound) {
+                                showDeviceBoundLockedToast()
+                            } else {
+                                keyProtection = KeyProtectionLevel.BIOMETRIC
+                            }
+                        },
                         modifier = Modifier.weight(1f),
                     )
                     ProtectionChoiceButton(
@@ -433,9 +457,15 @@ fun IdentityEditorScreen(
                         subtitle = "Hardware-only · no backups",
                         selected = keyProtection == KeyProtectionLevel.DEVICE_BOUND,
                         onClick = {
-                            keyProtection = KeyProtectionLevel.DEVICE_BOUND
-                            if (keyAlgorithm == KeyAlgorithm.ED25519) {
-                                keyAlgorithm = KeyAlgorithm.ECDSA_P256
+                            if (existingDeviceBound) {
+                                if (keyProtection != KeyProtectionLevel.DEVICE_BOUND) {
+                                    showDeviceBoundLockedToast()
+                                }
+                            } else {
+                                keyProtection = KeyProtectionLevel.DEVICE_BOUND
+                                if (keyAlgorithm == KeyAlgorithm.ED25519) {
+                                    keyAlgorithm = KeyAlgorithm.ECDSA_P256
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f),
@@ -694,7 +724,7 @@ private fun ProtectionChoiceButton(
     )
     Surface(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.height(96.dp),
         shape = RoundedCornerShape(16.dp),
         color = container,
         contentColor = content,
@@ -702,7 +732,9 @@ private fun ProtectionChoiceButton(
         tonalElevation = if (selected) 0.dp else 1.dp,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
