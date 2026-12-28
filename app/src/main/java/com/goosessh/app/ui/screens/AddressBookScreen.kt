@@ -52,7 +52,7 @@ import com.goosessh.app.ui.components.PortForwardCard
 @Composable
 fun AddressBookScreen(
     repository: AppRepository,
-    initialTab: Int = 1, // 0 = Port forwards, 1 = Connections, 2 = Identities (stock JuiceSSH order)
+    initialTab: Int = 0, // 0 = Connections, 1 = Identities, 2 = Port forwards
     onBack: () -> Unit,
     onOpenTerminal: (String) -> Unit,
     onEditConnection: (String?) -> Unit,
@@ -107,9 +107,9 @@ fun AddressBookScreen(
             FloatingActionButton(
                 onClick = {
                     when (tab) {
-                        0 -> onEditPortForward(null)
-                        1 -> onEditConnection(null)
-                        else -> onEditIdentity(null)
+                        0 -> onEditConnection(null)
+                        1 -> onEditIdentity(null)
+                        else -> onEditPortForward(null)
                     }
                 },
             ) {
@@ -126,17 +126,17 @@ fun AddressBookScreen(
                 Tab(
                     selected = tab == 0,
                     onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
-                    text = { Text("Port forwards") },
+                    text = { Text("Connections") },
                 )
                 Tab(
                     selected = tab == 1,
                     onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
-                    text = { Text("Connections") },
+                    text = { Text("Identities") },
                 )
                 Tab(
                     selected = tab == 2,
                     onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
-                    text = { Text("Identities") },
+                    text = { Text("Port forwards") },
                 )
             }
 
@@ -147,17 +147,7 @@ fun AddressBookScreen(
                     .fillMaxWidth(),
             ) { page ->
                 when (page) {
-                    0 -> PortForwardsTab(
-                        forwards = state.portForwards,
-                        connectionLabels = connectionLabels,
-                        onEdit = { onEditPortForward(it.id) },
-                        onShortcut = pinPortForwardShortcut,
-                        onDelete = { deletePortForwardId = it.id },
-                        onToggle = { forward, enabled -> repository.setPortForwardEnabled(forward.id, enabled) },
-                        onAdd = { onEditPortForward(null) },
-                    )
-
-                    1 -> ConnectionsTab(
+                    0 -> ConnectionsTab(
                         connections = visibleConnections,
                         allEmpty = state.connections.isEmpty(),
                         groups = state.groups,
@@ -179,11 +169,21 @@ fun AddressBookScreen(
                         onAdd = { onEditConnection(null) },
                     )
 
-                    else -> IdentityTab(
+                    1 -> IdentityTab(
                         identities = state.identities,
                         onEdit = { onEditIdentity(it.id) },
                         onDelete = { deleteIdentityId = it.id },
                         onAdd = { onEditIdentity(null) },
+                    )
+
+                    else -> PortForwardsTab(
+                        forwards = state.portForwards,
+                        connectionLabels = connectionLabels,
+                        onEdit = { onEditPortForward(it.id) },
+                        onShortcut = pinPortForwardShortcut,
+                        onDelete = { deletePortForwardId = it.id },
+                        onToggle = { forward, enabled -> repository.setPortForwardEnabled(forward.id, enabled) },
+                        onAdd = { onEditPortForward(null) },
                     )
                 }
             }
