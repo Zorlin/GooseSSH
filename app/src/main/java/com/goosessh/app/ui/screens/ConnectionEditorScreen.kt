@@ -254,6 +254,7 @@ fun ConnectionEditorScreen(
                     iconKind = iconKind,
                     iconValue = iconValue,
                     iconColorArgb = iconColorArgb,
+                    modifier = Modifier.clickable(onClickLabel = "Change icon") { showIconPicker = true },
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -267,7 +268,7 @@ fun ConnectionEditorScreen(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        text = "Pick a built-in infra/network icon, a custom emoji, or upload an image/SVG.",
+                        text = "Tap the icon (or Choose) to pick a built-in icon, custom emoji, or upload an image/SVG.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
