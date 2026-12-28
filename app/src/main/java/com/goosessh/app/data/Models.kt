@@ -130,6 +130,7 @@ data class AppSettings(
     val lockAfterMinutes: Int = 0,
     val appLockEnabled: Boolean = false,
     val hideInRecents: Boolean = false,
+    val pluginStates: Map<String, Boolean> = emptyMap(),
 )
 
 data class AppState(

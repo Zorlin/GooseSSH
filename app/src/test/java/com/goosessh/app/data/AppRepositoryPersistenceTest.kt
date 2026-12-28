@@ -390,6 +390,40 @@ class AppRepositoryPersistenceTest {
     }
 
     @Test
+    fun pluginStatesRoundTripThroughSettings() {
+        val file = File(tempFolder.root, "state.json")
+        val scope1 = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope1)
+            repo.saveSettings(
+                repo.state.value.settings.copy(
+                    pluginStates = mapOf(
+                        "com.goosessh.history" to true,
+                        "com.example.disabled" to false,
+                    ),
+                ),
+            )
+            runBlocking { repo.awaitPersistence() }
+            val settingsJson = JSONObject(file.readText()).getJSONObject("settings")
+                .getJSONObject("pluginStates")
+            assertEquals(true, settingsJson.getBoolean("com.goosessh.history"))
+            assertEquals(false, settingsJson.getBoolean("com.example.disabled"))
+        } finally {
+            scope1.cancel()
+        }
+        val scope2 = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope2)
+            assertEquals(
+                mapOf("com.goosessh.history" to true, "com.example.disabled" to false),
+                repo.state.value.settings.pluginStates,
+            )
+        } finally {
+            scope2.cancel()
+        }
+    }
+
+    @Test
     fun customIconMetadataRoundTrips() {
         val file = File(tempFolder.root, "state.json")
         val scope1 = newScope()

@@ -179,6 +179,7 @@ fun TerminalScreen(
     val typeface = remember(settings.terminalFontId) {
         loadTerminalTypeface(appContext, settings.terminalFontId)
     }
+    val pluginUi by app.plugins.uiState.collectAsStateWithLifecycle()
     val sessionKey = sessionManager.keyFor(spec)
     var retryToken by remember(spec) { mutableStateOf(0) }
     val session = remember(spec, retryToken) {
@@ -904,6 +905,10 @@ fun TerminalScreen(
                         },
                         onToggleCtrl = { tracker.toggleCtrl() },
                         onToggleAlt = { tracker.toggleAlt() },
+                        pluginActions = pluginUi.terminalActions,
+                        onPluginAction = { registered ->
+                            app.plugins.invokeTerminalAction(registered.pluginId, registered.action.id)
+                        },
                     )
                 }
 
@@ -1025,6 +1030,10 @@ fun TerminalScreen(
                         },
                         onToggleCtrl = { tracker.toggleCtrl() },
                         onToggleAlt = { tracker.toggleAlt() },
+                        pluginActions = pluginUi.terminalActions,
+                        onPluginAction = { registered ->
+                            app.plugins.invokeTerminalAction(registered.pluginId, registered.action.id)
+                        },
                     )
                 }
             }
@@ -1365,6 +1374,8 @@ private fun ExtraKeys(
     onChar: (Char) -> Unit,
     onToggleCtrl: () -> Unit,
     onToggleAlt: () -> Unit,
+    pluginActions: List<com.goosessh.app.plugins.RegisteredTerminalAction> = emptyList(),
+    onPluginAction: (com.goosessh.app.plugins.RegisteredTerminalAction) -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -1373,6 +1384,13 @@ private fun ExtraKeys(
             .padding(horizontal = 3.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (pluginActions.isNotEmpty() && !fnPage) {
+            KeyRow {
+                pluginActions.forEach { registered ->
+                    KeyButton(registered.action.label, false, foreground, onClick = { onPluginAction(registered) })
+                }
+            }
+        }
         if (!fnPage) {
             KeyRow {
                 // Mirrors the stock JuiceSSH 8-column row: the three symbol keys

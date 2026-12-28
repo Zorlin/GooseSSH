@@ -3,6 +3,7 @@ package com.goosessh.app.sessions
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import com.goosessh.app.GooseApp
 import com.goosessh.app.data.AppRepository
 import com.goosessh.app.data.SessionSpec
 import com.goosessh.app.ssh.TerminalSession
@@ -33,6 +34,14 @@ class SessionManager(private val appContext: Context) {
 
     fun getActive(key: String): TerminalSession? = _sessions.value[key]
 
+    fun injectInput(sessionId: String, bytes: ByteArray): Boolean {
+        val session = _sessions.value.values.firstOrNull {
+            it.spec.sessionKey == sessionId || it.spec.connectionId == sessionId
+        } ?: return false
+        session.injectInput(bytes)
+        return true
+    }
+
     fun obtain(
         spec: SessionSpec,
         repository: AppRepository,
@@ -54,6 +63,7 @@ class SessionManager(private val appContext: Context) {
             palette = palette,
             initialBellMode = bellMode,
             maxScrollbackLines = maxScrollbackLines,
+            pluginHost = (appContext.applicationContext as? GooseApp)?.plugins,
         )
         _sessions.update { it + (key to created) }
         scope.launch {

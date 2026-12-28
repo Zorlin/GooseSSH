@@ -87,6 +87,8 @@ fun SettingsScreen(
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
     var appLockBusy by remember { mutableStateOf(false) }
     val biometricAvailable = rememberBiometricAvailable(fragmentActivity)
+    val pluginHost = app.plugins
+    val pluginUi by pluginHost.uiState.collectAsStateWithLifecycle()
 
     fun setAppLockEnabled(enable: Boolean) {
         if (appLockBusy) return
@@ -523,6 +525,47 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            SectionTitle("Plugins")
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (pluginUi.plugins.isEmpty()) {
+                        Text(
+                            text = "No plugins registered.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        pluginUi.plugins.forEach { summary ->
+                            ToggleRow(
+                                title = summary.manifest.displayName,
+                                subtitle = buildString {
+                                    append("v${summary.manifest.version}")
+                                    if (summary.manifest.description.isNotBlank()) {
+                                        append(" · ${summary.manifest.description}")
+                                    }
+                                },
+                                checked = summary.enabled,
+                                onChange = { enabled ->
+                                    pluginHost.setEnabled(summary.manifest.id, enabled)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            pluginUi.settingsSections.forEach { registered ->
+                SectionTitle(registered.section.title)
+                registered.section.content()
             }
 
             SectionTitle("About")

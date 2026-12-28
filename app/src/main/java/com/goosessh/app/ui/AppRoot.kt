@@ -16,6 +16,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.goosessh.app.GooseApp
 import com.goosessh.app.data.AppRepository
 import com.goosessh.app.data.BiometricAuth
@@ -31,6 +32,7 @@ import com.goosessh.app.ui.screens.ConnectionEditorScreen
 import com.goosessh.app.ui.screens.HomeScreen
 import com.goosessh.app.ui.screens.IdentityEditorScreen
 import com.goosessh.app.ui.screens.KnownHostsScreen
+import com.goosessh.app.ui.screens.PluginScreenRoute
 import com.goosessh.app.ui.screens.PortForwardEditorScreen
 import com.goosessh.app.ui.screens.SettingsScreen
 import com.goosessh.app.ui.screens.SnippetEditorScreen
@@ -53,6 +55,7 @@ private sealed interface Screen {
         val spec: SessionSpec,
         val launchedFromShortcut: Boolean = false,
     ) : Screen
+    data class PluginScreen(val pluginId: String, val screenId: String) : Screen
 }
 
 @Composable
@@ -68,6 +71,7 @@ fun AppRoot(
     val fragmentActivity = context as? FragmentActivity
     val app = context.applicationContext as GooseApp
     val backStack = remember { mutableStateListOf<Screen>(Screen.Home) }
+    val pluginUi by app.plugins.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var pendingUnlockConnectionId by remember { mutableStateOf<String?>(null) }
     var pendingUnlockFromShortcut by remember { mutableStateOf(false) }
@@ -176,6 +180,22 @@ fun AppRoot(
         } else {
             push(Screen.Terminal(spec))
         }
+    }
+
+    LaunchedEffect(app.plugins) {
+        app.plugins.screenRequests.collect { request ->
+            if (request != null) {
+                push(Screen.PluginScreen(request.pluginId, request.screenId))
+                app.plugins.consumeScreenRequest()
+            }
+        }
+    }
+
+    LaunchedEffect(pluginUi.screens) {
+        val valid = pluginUi.screens.map { it.pluginId to it.screen.id }.toSet()
+        val stale = backStack.filterIsInstance<Screen.PluginScreen>()
+            .filter { (it.pluginId to it.screenId) !in valid }
+        stale.forEach { backStack.remove(it) }
     }
 
     LaunchedEffect(pendingSessionKey) {
@@ -322,6 +342,17 @@ fun AppRoot(
             repository = repository,
             onBack = { pop() },
         )
+
+        is Screen.PluginScreen -> {
+            val registered = pluginUi.screens.firstOrNull {
+                it.pluginId == screen.pluginId && it.screen.id == screen.screenId
+            }
+            if (registered != null) {
+                PluginScreenRoute(registered = registered, onBack = { pop() })
+            } else {
+                LaunchedEffect(screen.pluginId, screen.screenId) { pop() }
+            }
+        }
 
         is Screen.Terminal -> TerminalScreen(
             repository = repository,
