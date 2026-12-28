@@ -2,7 +2,6 @@ package com.goosessh.app.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -93,7 +92,6 @@ fun IdentityEditorScreen(
     }
     var keyAlgorithm by remember { mutableStateOf(KeyAlgorithm.ED25519) }
     var keyProtection by remember { mutableStateOf(KeyProtectionLevel.BIOMETRIC) }
-    var exportAction by remember { mutableStateOf<String?>(null) }
     var showLockKeyDialog by remember { mutableStateOf(false) }
     var lockingKey by remember { mutableStateOf(false) }
     val keyFilePicker = rememberLauncherForActivityResult(
@@ -151,9 +149,12 @@ fun IdentityEditorScreen(
             error = "Username is required"
             return
         }
+        if (privateKey.isNotBlank()) {
+            error = "Private keys must be Biometric protected before saving. Tap \"Lock with biometrics\"."
+            return
+        }
         error = null
         val privateKeySecret = when {
-            privateKey.isNotBlank() -> Secret.Available(privateKey.trim())
             lockedPrivateKey != null -> lockedPrivateKey!!
             deviceBoundKey != null -> deviceBoundKey!!
             else -> mergeEditedSecret(existing?.privateKey ?: Secret.Absent, "")
@@ -275,18 +276,11 @@ fun IdentityEditorScreen(
                     color = MaterialTheme.colorScheme.primary,
                 )
             } else if (privateKey.isNotBlank()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(onClick = { exportAction = "copy" }, modifier = Modifier.weight(1f)) {
-                        Text("Copy private key")
-                    }
-                    OutlinedButton(onClick = { exportAction = "share" }, modifier = Modifier.weight(1f)) {
-                        Text("Share private key")
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Imported or pasted keys are not stored unprotected. Lock this key with biometrics before saving; private keys cannot be copied or exported outside a full encrypted backup.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 OutlinedButton(
                     onClick = { showLockKeyDialog = true },
                     enabled = biometricAvailable && !generating && !lockingKey,
@@ -501,48 +495,5 @@ fun IdentityEditorScreen(
         )
     }
 
-    val action = exportAction
-    if (action != null) {
-        AlertDialog(
-            onDismissRequest = { exportAction = null },
-            title = { Text("Export private key?") },
-            text = {
-                Text(
-                    "This exposes the unencrypted private key outside GooseSSH. Anyone with it can authenticate as this identity. Continue?",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val key = privateKey.trim()
-                        exportAction = null
-                        if (key.isNotEmpty()) {
-                            if (action == "copy") {
-                                runCatching {
-                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Private key", key))
-                                }
-                                Toast.makeText(context, "Private key copied", Toast.LENGTH_SHORT).show()
-                            } else {
-                                runCatching {
-                                    val intent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, key)
-                                    }
-                                    context.startActivity(Intent.createChooser(intent, "Share private key"))
-                                }.onFailure {
-                                    Toast.makeText(context, "No share target available", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    },
-                ) {
-                    Text(if (action == "copy") "Copy" else "Share")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { exportAction = null }) { Text("Cancel") }
-            },
-        )
-    }
+
 }
