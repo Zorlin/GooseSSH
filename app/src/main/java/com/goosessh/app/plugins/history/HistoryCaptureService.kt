@@ -163,7 +163,11 @@ class HistoryCaptureService(
     private fun looksLikeSecretPrompt(tail: String): Boolean {
         val cleaned = ANSI_ESCAPE.replace(tail, "")
         val lastLine = cleaned.substringAfterLast('\n').trim()
-        return SECRET_PROMPT.matches(lastLine)
+        // Match any prompt line that mentions a secret word and ends with a colon.
+        // This catches variants such as "wings@ember's password:", "New password:",
+        // "Password for 'https://host':" and custom host prompts, not just a fixed
+        // phrase at the start of the line.
+        return lastLine.endsWith(":") && SECRET_WORD.containsMatchIn(lastLine)
     }
 
     private fun sttyEchoMode(command: String): Boolean? {
@@ -187,9 +191,6 @@ class HistoryCaptureService(
     private companion object {
         const val OUTPUT_TAIL_LIMIT = 2048
         val ANSI_ESCAPE = Regex("\\u001B\\[[0-?]*[ -/]*[@-~]")
-        val SECRET_PROMPT = Regex(
-            "(?i)(?:\\[sudo\\]\\s*)?(?:enter\\s+)?(?:password|passphrase|pin|passcode)" +
-                "(?:\\s+for\\s+[^:\\n]+)?\\s*:\\s*$",
-        )
+        val SECRET_WORD = Regex("(?i)\\b(?:password|passphrase|pin|passcode)\\b")
     }
 }
