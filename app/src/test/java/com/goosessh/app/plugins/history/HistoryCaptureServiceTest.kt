@@ -103,6 +103,51 @@ class HistoryCaptureServiceTest {
     }
 
     @Test
+    fun outputSuppressesPromptsWhereSecretWordAppearsInsideTheLastLine() {
+        val prompts = listOf(
+            "wings@ember's password: ",
+            "New password: ",
+            "Password for 'https://example.com': ",
+            "\u001b[1mEnter PIN:\u001b[0m ",
+            "Re-enter passphrase: ",
+        )
+        for (prompt in prompts) {
+            val store = FakeStore()
+            val repo = HistoryRepository(store, FakeCodec())
+            val policy = CapturePolicy()
+            val service = HistoryCaptureService(repo, policy, clock = { 1000L })
+            service.onSessionAuthenticated(session)
+
+            service.onOutput(session, prompt.toByteArray())
+            assertEquals(
+                "Expected prompt to pause capture: $prompt",
+                setOf(CapturePauseReason.INTERACTIVE_SECRET_PROMPT),
+                policy.status(session).reasons,
+            )
+            service.onInput(session, "s3cr3t-value\r".toByteArray())
+            assertTrue("Secret input was stored for prompt: $prompt", repo.all().isEmpty())
+
+            // Enter clears the prompt and normal capture resumes.
+            service.onInput(session, "pwd\r".toByteArray())
+            assertEquals(listOf("pwd"), repo.all().map { it.command })
+        }
+    }
+
+    @Test
+    fun outputWithoutSecretWordsDoesNotPauseCapture() {
+        val store = FakeStore()
+        val repo = HistoryRepository(store, FakeCodec())
+        val policy = CapturePolicy()
+        val service = HistoryCaptureService(repo, policy, clock = { 1000L })
+        service.onSessionAuthenticated(session)
+
+        service.onOutput(session, "Last login: Mon Dec 28 10:00:00\nBuild complete: ok\n".toByteArray())
+        assertTrue(policy.isRecording(session))
+        service.onInput(session, "whoami\r".toByteArray())
+        assertEquals(listOf("whoami"), repo.all().map { it.command })
+    }
+
+    @Test
     fun perHostOptOutAndPauseStatesSuppressCaptureAndResetDraft() {
         val store = FakeStore()
         val repo = HistoryRepository(store, FakeCodec())

@@ -53,16 +53,20 @@ timestamps, source (`terminal`/`agent`) and redacted flag.
 
 - Capture observes the PTY input seam and reconstructs local line editing (backspace,
   Ctrl-U/Ctrl-C/Ctrl-W, arrows, delete, paste/bracketed paste, local Up/Down recall).
-- Capture is fail-closed before authentication, detects common interactive secret
-  prompts from terminal output (`password:`, `passphrase:`, `[sudo] password for ...:`,
-  `PIN:` and similar, ANSI stripped), tracks `stty -echo`/`stty echo` and `read -s`
+- Capture is fail-closed before authentication, detects interactive secret prompts from
+  terminal output whenever the last line ends with `:` and contains a secret word
+  (`password`, `passphrase`, `PIN`, `passcode`, including variants such as
+  `wings@ember's password:`, `New password:` and `Password for 'https://...':`, ANSI
+  stripped), tracks `stty -echo`/`stty echo` and `read -s`
   commands, and also supports explicit echo-disabled / interactive-secret-prompt safety
   signals, manual pause, capture disable, and a per-host opt-out list. The history
   screen and settings show a **capture paused** indicator and reasons.
 - Best-effort secret redaction runs before saving for PEM blocks, Bearer headers,
   GitHub/Slack/OpenAI-style tokens, AWS/Google keys, credential URLs, `KEY_SECRET/TOKEN/
-  PASSWORD/API_KEY=...`, `--password` and `-p` password arguments. It is not a
-  guarantee; export offers a review-before-export sanitise pass.
+  PASSWORD/API_KEY=...`, `--password`, database-client `-p` password arguments
+  (`mysql`/`mariadb` and friends) and `curl -u`/`--user` credentials while leaving
+  ordinary flags such as `mkdir -p /srv/goose` untouched. It is not a guarantee; export
+  offers a review-before-export sanitise pass.
 - Export is versioned JSON (`format=goosessh-history`, `version=1`), import merges
   idempotently by record id and never duplicates records. Settings provides export
   review, import, clear history, capture toggles, pause, and per-host opt-out.
