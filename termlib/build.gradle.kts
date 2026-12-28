@@ -43,4 +43,5 @@ dependencies {
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(libs.slf4j.api)
+    testImplementation(libs.junit)
 }

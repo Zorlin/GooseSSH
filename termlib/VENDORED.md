@@ -31,5 +31,8 @@ are likewise from the 0.5.1 AAR/sources archive, with the local patches below.
   double-tap callback hook.
 - `Terminal.kt`: `imeShowToken` to explicitly request the soft keyboard again after an
   auto-connect/resume race.
+- `Terminal.kt` / `AlternateScrollAccumulator.kt`: vertical drags while the alternate screen
+  is active are emitted as PageUp/PageDown (via `onAlternateScreenScroll`) so TUIs with their
+  own scrollback, such as OpenCode, scroll without disturbing primary-screen scrollback.
 
 See [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) for licence details.

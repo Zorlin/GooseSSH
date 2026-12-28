@@ -144,6 +144,7 @@ private enum class GestureType {
     Zoom,
     HandleDrag,
     DoubleTap,
+    AlternateScroll,
 }
 
 /**
@@ -321,6 +322,11 @@ private const val DOUBLE_UNDERLINE_SPACING = 2f
  *                      drags starting in the left third, once per five measured text rows. Null keeps
  *                      normal scrollback everywhere. Selection and pinch zoom take priority; paging
  *                      does not scroll local history or fling. Upward drags emit PAGEDOWN.
+ * @param onAlternateScreenScroll Optional callback receiving VTermKey.PAGEUP or VTermKey.PAGEDOWN for
+ *                      vertical drags while an alternate-screen app is active (TUIs, pagers). This lets
+ *                      apps with their own scrollback (e.g. OpenCode) respond to touch scrolling without
+ *                      changing primary-screen local scrollback.
+ *                      Upward drags emit PAGEDOWN; once per five text rows.
  * @param onInterceptKey Optional callback to intercept raw Compose KeyEvents before the terminal emulator handles them. Return true to consume the event.
  * @param accessibilityOptions Preferences for feedback, initial accessibility focus, and visible review controls.
  * @param onAccessibilityControllerAvailable Receives main-thread controls for frozen output review.
@@ -356,6 +362,7 @@ fun Terminal(
     onInterceptKey: ((ComposeKeyEvent) -> Boolean)? = null,
     resizeSuspended: Boolean = false,
     onPageGesture: ((Int) -> Unit)? = null,
+    onAlternateScreenScroll: ((Int) -> Unit)? = null,
     accessibilityOptions: TerminalAccessibilityOptions = TerminalAccessibilityOptions(),
     onAccessibilityControllerAvailable: ((TerminalAccessibilityController) -> Unit)? = null,
     accessibilityState: TerminalAccessibilityState? = null,
@@ -395,6 +402,7 @@ fun Terminal(
         delKeyMode = delKeyMode,
         resizeSuspended = resizeSuspended,
         onPageGesture = onPageGesture,
+        onAlternateScreenScroll = onAlternateScreenScroll,
         accessibilityOptions = accessibilityOptions,
         onAccessibilityControllerAvailable = onAccessibilityControllerAvailable,
         accessibilityState = accessibilityState,
@@ -501,6 +509,7 @@ internal fun TerminalWithAccessibility(
     delKeyMode: DelKeyMode = DelKeyMode.Delete,
     resizeSuspended: Boolean = false,
     onPageGesture: ((Int) -> Unit)? = null,
+    onAlternateScreenScroll: ((Int) -> Unit)? = null,
     accessibilityOptions: TerminalAccessibilityOptions = TerminalAccessibilityOptions(),
     onAccessibilityControllerAvailable: ((TerminalAccessibilityController) -> Unit)? = null,
     accessibilityState: TerminalAccessibilityState? = null,
@@ -518,6 +527,7 @@ internal fun TerminalWithAccessibility(
 
     // Remember updated callbacks to avoid stale lambdas inside pointerInput
     val currentOnPageGesture by rememberUpdatedState(onPageGesture)
+    val currentOnAlternateScreenScroll by rememberUpdatedState(onAlternateScreenScroll)
     val currentOnTerminalTap by rememberUpdatedState(onTerminalTap)
     val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
     val currentOnHyperlinkClick by rememberUpdatedState(onHyperlinkClick)
@@ -1525,8 +1535,13 @@ internal fun TerminalWithAccessibility(
                             var initialScrollOffset = 0f
                             var singleTouch = true
                             var pendingPageDrag = 0f
+                            val alternateScrollAccumulator =
+                                AlternateScrollAccumulator((baseCharHeight * 5f).coerceAtLeast(1f))
                             val pagingCandidate = currentOnPageGesture != null &&
                                 down.position.x <= size.width / 3f &&
+                                selectionManager.mode == SelectionMode.NONE
+                            val alternateScrollCandidate = currentOnAlternateScreenScroll != null &&
+                                screenState.snapshot.alternateScreen &&
                                 selectionManager.mode == SelectionMode.NONE
 
                             // 4. Main event loop
@@ -1575,19 +1590,27 @@ internal fun TerminalWithAccessibility(
 
                                         if (!isGracePeriod && panAccumulator.getDistanceSquared() > touchSlopSquared) {
                                             longPressJob?.cancel()
-                                            gestureType = if (pagingCandidate && singleTouch &&
-                                                currentOnPageGesture != null &&
-                                                abs(panAccumulator.y) > abs(panAccumulator.x)
-                                            ) {
-                                                GestureType.Page
-                                            } else {
-                                                GestureType.Scroll
+                                            val verticalDrag = abs(panAccumulator.y) > abs(panAccumulator.x)
+                                            gestureType = when {
+                                                alternateScrollCandidate && singleTouch && verticalDrag -> {
+                                                    alternateScrollAccumulator.reset()
+                                                    val accumulated = -panAccumulator.y + dragAmount.y
+                                                    if (accumulated != 0f) {
+                                                        alternateScrollAccumulator.addScrollPx(accumulated).forEach {
+                                                            currentOnAlternateScreenScroll?.invoke(it)
+                                                        }
+                                                    }
+                                                    GestureType.AlternateScroll
+                                                }
+                                                pagingCandidate && singleTouch &&
+                                                    currentOnPageGesture != null && verticalDrag -> {
+                                                    // Include movement accumulated during touch slop and the zoom grace period.
+                                                    pendingPageDrag = -panAccumulator.y + dragAmount.y
+                                                    GestureType.Page
+                                                }
+                                                else -> GestureType.Scroll
                                             }
                                             isUserScrolling = gestureType == GestureType.Scroll
-                                            if (gestureType == GestureType.Page) {
-                                                // Include movement accumulated during touch slop and the zoom grace period.
-                                                pendingPageDrag = -panAccumulator.y + dragAmount.y
-                                            }
                                             // Adjust initialScrollOffset so (initial + panAccumulator) matches current offset
                                             initialScrollOffset = scrollOffset.value - panAccumulator.y
                                         }
@@ -1613,6 +1636,14 @@ internal fun TerminalWithAccessibility(
                                                     )
                                                 }
                                                 pendingPageDrag -= pages * step
+                                            }
+                                        }
+
+                                        GestureType.AlternateScroll -> {
+                                            if (singleTouch) {
+                                                alternateScrollAccumulator.addScrollPx(-dragAmount.y).forEach {
+                                                    currentOnAlternateScreenScroll?.invoke(it)
+                                                }
                                             }
                                         }
 

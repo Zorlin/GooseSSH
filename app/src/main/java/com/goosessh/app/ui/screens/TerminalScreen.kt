@@ -900,6 +900,10 @@ fun TerminalScreen(
                         onDoubleTap = {
                             toolbarVisible = !toolbarVisible
                         },
+                        onAlternateScreenScroll = { key ->
+                            session.emulator.dispatchKey(tracker.mask(), key)
+                            tracker.clearTransients()
+                        },
                         onPasteRequest = { pasteFromClipboard() },
                         onHyperlinkClick = { url ->
                             runCatching {
