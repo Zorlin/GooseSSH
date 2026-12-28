@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,6 +57,67 @@ private sealed interface Screen {
     ) : Screen
 }
 
+private fun Screen.toResumedScreen(): ResumedScreen? = when (this) {
+    Screen.Home -> ResumedScreen.Home
+    is Screen.AddressBook -> ResumedScreen.AddressBook(initialTab)
+    is Screen.ConnectionEditor -> ResumedScreen.ConnectionEditor(connectionId)
+    is Screen.IdentityEditor -> ResumedScreen.IdentityEditor(identityId)
+    Screen.Snippets -> ResumedScreen.Snippets
+    is Screen.SnippetEditor -> ResumedScreen.SnippetEditor(snippetId)
+    is Screen.PortForwardEditor -> ResumedScreen.PortForwardEditor(portForwardId)
+    Screen.Settings -> ResumedScreen.Settings
+    Screen.KnownHosts -> ResumedScreen.KnownHosts
+    is Screen.Terminal -> null
+}
+
+private fun restoreBackStack(store: NavigationResumeStore, repository: AppRepository): List<Screen> {
+    val state = repository.state.value
+    val restored = mutableListOf<Screen>()
+    for (resumed in store.load()) {
+        val screen: Screen? = when (resumed) {
+            ResumedScreen.Home -> Screen.Home
+            is ResumedScreen.AddressBook -> Screen.AddressBook(resumed.initialTab)
+            is ResumedScreen.ConnectionEditor -> {
+                if (resumed.connectionId == null || state.connections.any { it.id == resumed.connectionId }) {
+                    Screen.ConnectionEditor(resumed.connectionId)
+                } else {
+                    null
+                }
+            }
+            is ResumedScreen.IdentityEditor -> {
+                if (resumed.identityId == null || state.identities.any { it.id == resumed.identityId }) {
+                    Screen.IdentityEditor(resumed.identityId)
+                } else {
+                    null
+                }
+            }
+            ResumedScreen.Snippets -> Screen.Snippets
+            is ResumedScreen.SnippetEditor -> {
+                if (resumed.snippetId == null || state.snippets.any { it.id == resumed.snippetId }) {
+                    Screen.SnippetEditor(resumed.snippetId)
+                } else {
+                    null
+                }
+            }
+            is ResumedScreen.PortForwardEditor -> {
+                if (resumed.portForwardId == null || state.portForwards.any { it.id == resumed.portForwardId }) {
+                    Screen.PortForwardEditor(resumed.portForwardId)
+                } else {
+                    null
+                }
+            }
+            ResumedScreen.Settings -> Screen.Settings
+            ResumedScreen.KnownHosts -> Screen.KnownHosts
+            is ResumedScreen.PluginScreen -> null
+        }
+        if (screen != null) restored += screen
+    }
+    if (restored.firstOrNull() !is Screen.Home) {
+        restored.add(0, Screen.Home)
+    }
+    return restored
+}
+
 @Composable
 fun AppRoot(
     repository: AppRepository,
@@ -68,7 +130,12 @@ fun AppRoot(
     val activity = context as? Activity
     val fragmentActivity = context as? FragmentActivity
     val app = context.applicationContext as GooseApp
-    val backStack = remember { mutableStateListOf<Screen>(Screen.Home) }
+    val resumeStore = remember(context) { NavigationResumeStore(context) }
+    val backStack = remember {
+        mutableStateListOf<Screen>().apply {
+            addAll(restoreBackStack(resumeStore, repository))
+        }
+    }
     val scope = rememberCoroutineScope()
     var pendingUnlockConnectionId by remember { mutableStateOf<String?>(null) }
     var pendingUnlockFromShortcut by remember { mutableStateOf(false) }
@@ -76,6 +143,12 @@ fun AppRoot(
     var pendingUnlockError by remember { mutableStateOf<String?>(null) }
     var biometricGateBusy by remember { mutableStateOf(false) }
     var biometricUnavailableConnection by remember { mutableStateOf<ConnectionProfile?>(null) }
+
+    LaunchedEffect(resumeStore) {
+        snapshotFlow { backStack.toList() }.collect { stack ->
+            resumeStore.save(stack.mapNotNull { it.toResumedScreen() })
+        }
+    }
 
     fun push(screen: Screen) {
         backStack.add(screen)
@@ -283,6 +356,13 @@ fun AppRoot(
         is Screen.AddressBook -> AddressBookScreen(
             repository = repository,
             initialTab = screen.initialTab,
+            onTabChanged = { page ->
+                val topIndex = backStack.lastIndex
+                val top = backStack.getOrNull(topIndex)
+                if (top is Screen.AddressBook && top.initialTab != page) {
+                    backStack[topIndex] = top.copy(initialTab = page)
+                }
+            },
             onBack = { pop() },
             onOpenTerminal = { connectionId -> requestOpenConnection(connectionId) },
             onEditConnection = { id ->
