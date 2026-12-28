@@ -213,7 +213,7 @@ fun HomeScreen(
                     Column(modifier = Modifier.padding(vertical = 4.dp)) {
                         InfoRow(
                             icon = Icons.Default.Dns,
-                            title = "Connections",
+                            title = "Hosts",
                             subtitle = buildString {
                                 append("${state.connections.size} saved")
                                 if (state.identities.isNotEmpty()) {

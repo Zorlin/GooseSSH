@@ -8,7 +8,7 @@ this document tracks what remains for full parity.
 
 - [x] Kotlin 2.5 + Jetpack Compose + Material 3 app shell (edge-to-edge, dark/light/system).
 - [x] Home dashboard: Quick Connect, frequently used, library entries.
-- [x] Address book: Connections / Identities / Port forwards tabs, groups/filter chips,
+- [x] Hosts panel (formerly Address book): Connections / Identities / Port forwards tabs, groups/filter chips,
       empty states, FABs, context menus.
 - [x] Connection editor: nickname, host, port, identity, groups, run-on-connect snippet,
       backspace mode.

@@ -15,7 +15,7 @@ for the parity plan.
 ## What works now (MVP)
 
 - **Home dashboard** — Quick Connect, frequently used connections, library shortcuts.
-- **Address book** — stock JuiceSSH tab order and default (Port forwards / Connections / Identities, opening on Connections), groups, filter chips, edit/duplicate/delete, long-press a connection to edit it, and home-screen launcher shortcuts for connections and port forwards.
+- **Hosts** — the all-in-one panel for saved hosts and how you interact with them, with stock JuiceSSH tab order and default (Port forwards / Connections / Identities, opening on Connections), groups, filter chips, edit/duplicate/delete, long-press a connection to edit it, and home-screen launcher shortcuts for connections and port forwards.
 - **Connections** — nickname, SSH host, port, identity, groups, run-snippet-on-connect, backspace mode, per-connection custom icons (built-in infrastructure/device set, emoji, uploaded PNG/WebP/JPEG or single-colour SVG, colour tint), per-connection stats/OSC 52 preferences, and optional per-host biometric unlock (fingerprint/face required before connecting to production hosts while home-lab hosts open normally).
 - **Identities** — username, password, private key paste/import/generate (Ed25519, RSA 2048/4096, ECDSA P-256), passphrase, copyable public key, copy/share private key with confirmation, and optional biometric locking of generated keys with 15-minute or until-closed unlock caching.
 - **SSH sessions** — `org.connectbot.sshlib:sshlib` 0.6.17 with modern crypto policy defaults, password + public-key + keyboard-interactive auth, known-host pinning with new/changed-host prompts, and interactive prompts.
@@ -83,7 +83,7 @@ app/src/main/java/com/goosessh/app/
   sessions/        background session manager + foreground-service notifications
   ssh/             TerminalSession: sshlib connection/auth/host-keys/port-forwards + termlib bridge
   ui/              AppRoot navigation, theme, shared components
-  ui/screens/      Home, AddressBook, Connection/Identity/Snippet/PortForward/KnownHosts editors, Terminal, Settings
+  ui/screens/      Home, AddressBook (Hosts panel), Connection/Identity/Snippet/PortForward/KnownHosts editors, Terminal, Settings
   ui/terminal/     terminal palettes and bundled font catalogue
 termlib/                     vendored ConnectBot termlib with two-anchor selection patch
 app/src/main/assets/fonts/   original JuiceSSH Nerd Font assets (see licenses in assets/licenses)

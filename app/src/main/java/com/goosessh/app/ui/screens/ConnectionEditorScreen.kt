@@ -279,7 +279,7 @@ fun ConnectionEditorScreen(
             SectionTitle("Groups")
             if (state.groups.isEmpty()) {
                 Text(
-                    text = "No groups yet. Groups let you organise connections and filter the address book.",
+                    text = "No groups yet. Groups let you organise connections and filter hosts.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
