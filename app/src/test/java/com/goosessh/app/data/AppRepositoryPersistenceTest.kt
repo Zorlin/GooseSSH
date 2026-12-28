@@ -260,6 +260,44 @@ class AppRepositoryPersistenceTest {
     }
 
     @Test
+    fun customIconMetadataRoundTrips() {
+        val file = File(tempFolder.root, "state.json")
+        val scope1 = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope1)
+            repo.saveConnection(
+                ConnectionProfile(
+                    id = "conn-icon",
+                    host = "router.lan",
+                    iconKind = "builtin",
+                    iconValue = "router",
+                    iconColorArgb = 0xFFFFE24C,
+                ),
+            )
+            repo.saveConnection(
+                ConnectionProfile(id = "conn-emoji", host = "tv.lan", iconKind = "emoji", iconValue = "📺"),
+            )
+            runBlocking { repo.awaitPersistence() }
+        } finally {
+            scope1.cancel()
+        }
+        val scope2 = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope2)
+            val builtin = repo.state.value.connections.single { it.id == "conn-icon" }
+            assertEquals("builtin", builtin.iconKind)
+            assertEquals("router", builtin.iconValue)
+            assertEquals(0xFFFFE24C, builtin.iconColorArgb)
+            val emoji = repo.state.value.connections.single { it.id == "conn-emoji" }
+            assertEquals("emoji", emoji.iconKind)
+            assertEquals("📺", emoji.iconValue)
+            assertEquals(null, emoji.iconColorArgb)
+        } finally {
+            scope2.cancel()
+        }
+    }
+
+    @Test
     fun pinningNewHostKeyReplacesAllAlgorithmPinsForEndpoint() {
         val file = File(tempFolder.root, "state.json")
         val scope = newScope()

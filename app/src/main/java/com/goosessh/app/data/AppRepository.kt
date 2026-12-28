@@ -462,6 +462,13 @@ class AppRepository internal constructor(
         put("showUptimeStat", connection.showUptimeStat)
         put("showNetworkStat", connection.showNetworkStat)
         put("allowRemoteClipboard", connection.allowRemoteClipboard)
+        put("iconKind", connection.iconKind)
+        put("iconValue", connection.iconValue)
+        if (connection.iconColorArgb != null) {
+            put("iconColorArgb", connection.iconColorArgb)
+        } else {
+            put("iconColorArgb", JSONObject.NULL)
+        }
     }
 
     private fun parseConnection(obj: JSONObject) = ConnectionProfile(
@@ -485,6 +492,13 @@ class AppRepository internal constructor(
         showUptimeStat = obj.optBoolean("showUptimeStat", false),
         showNetworkStat = obj.optBoolean("showNetworkStat", false),
         allowRemoteClipboard = obj.optBoolean("allowRemoteClipboard", false),
+        iconKind = obj.optString("iconKind", "default").ifBlank { "default" },
+        iconValue = obj.optString("iconValue"),
+        iconColorArgb = if (obj.has("iconColorArgb") && !obj.isNull("iconColorArgb")) {
+            obj.optLong("iconColorArgb")
+        } else {
+            null
+        },
     )
 
     private fun groupToJson(group: ConnectionGroup) = JSONObject().apply {

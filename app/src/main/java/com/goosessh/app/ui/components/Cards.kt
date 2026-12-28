@@ -116,7 +116,12 @@ fun ConnectionCard(
                 .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LeadingIcon(Icons.Default.Terminal, tintContent = tinted)
+            ConnectionIconBadge(
+                iconKind = connection.iconKind,
+                iconValue = connection.iconValue,
+                iconColorArgb = connection.iconColorArgb,
+                tinted = tinted,
+            )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

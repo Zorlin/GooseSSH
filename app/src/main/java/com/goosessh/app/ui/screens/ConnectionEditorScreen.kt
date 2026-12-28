@@ -1,5 +1,7 @@
 package com.goosessh.app.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,19 +30,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.goosessh.app.data.AppRepository
 import com.goosessh.app.data.ConnectionProfile
+import com.goosessh.app.ui.components.ConnectionIconBadge
+import com.goosessh.app.ui.components.ConnectionIconCatalog
+import com.goosessh.app.ui.components.ConnectionIconPickerDialog
 import com.goosessh.app.ui.components.DropdownSelector
 import com.goosessh.app.ui.components.GooseTopBar
 import com.goosessh.app.ui.components.SecretTextField
 import com.goosessh.app.ui.components.SectionTitle
 import com.goosessh.app.ui.components.TextPromptDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -68,11 +78,35 @@ fun ConnectionEditorScreen(
     var showUptimeStat by remember(connectionId) { mutableStateOf(existing?.showUptimeStat ?: false) }
     var showNetworkStat by remember(connectionId) { mutableStateOf(existing?.showNetworkStat ?: false) }
     var allowRemoteClipboard by remember(connectionId) { mutableStateOf(existing?.allowRemoteClipboard ?: false) }
+    var iconKind by remember(connectionId) { mutableStateOf(existing?.iconKind ?: "default") }
+    var iconValue by remember(connectionId) { mutableStateOf(existing?.iconValue.orEmpty()) }
+    var iconColorArgb by remember(connectionId) { mutableStateOf(existing?.iconColorArgb) }
+    var showIconPicker by remember { mutableStateOf(false) }
+    var iconError by remember { mutableStateOf<String?>(null) }
     var showGroupPrompt by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     val identity = state.identities.firstOrNull { it.id == identityId }
     val selectedSnippet = state.snippets.firstOrNull { it.id == runSnippetId }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    ConnectionIconCatalog.readUploadedIcon(context, uri)
+                }
+                result.onSuccess { icon ->
+                    iconKind = icon.kind
+                    iconValue = icon.value
+                    if (icon.kind == "image") iconColorArgb = null
+                    iconError = null
+                }.onFailure { failure ->
+                    iconError = failure.message ?: "Could not load icon"
+                }
+            }
+        }
+    }
 
     fun save() {
         val cleanHost = host.trim()
@@ -99,6 +133,9 @@ fun ConnectionEditorScreen(
                     showUptimeStat = showUptimeStat,
                     showNetworkStat = showNetworkStat,
                     allowRemoteClipboard = allowRemoteClipboard,
+                    iconKind = iconKind,
+                    iconValue = iconValue,
+                    iconColorArgb = iconColorArgb,
                 )
                 repository.saveConnection(profile)
                 onBack()
@@ -153,6 +190,40 @@ fun ConnectionEditorScreen(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            SectionTitle("Icon")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ConnectionIconBadge(
+                    iconKind = iconKind,
+                    iconValue = iconValue,
+                    iconColorArgb = iconColorArgb,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when (iconKind) {
+                            "builtin" -> "Built-in icon"
+                            "emoji" -> "Emoji: $iconValue"
+                            "image" -> "Uploaded image"
+                            "svg" -> "Uploaded SVG"
+                            else -> "Default terminal icon"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "Pick a built-in infra/network icon, a custom emoji, or upload an image/SVG.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(onClick = { showIconPicker = true }) { Text("Choose") }
+            }
+            iconError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
 
             SectionTitle("Authentication")
             DropdownSelector(
@@ -310,6 +381,24 @@ fun ConnectionEditorScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showIconPicker) {
+        ConnectionIconPickerDialog(
+            iconKind = iconKind,
+            iconValue = iconValue,
+            iconColorArgb = iconColorArgb,
+            onChange = { kind, value, color ->
+                iconKind = kind
+                iconValue = value
+                iconColorArgb = color
+                iconError = null
+            },
+            onPickImage = {
+                iconPicker.launch(arrayOf("image/*", "image/svg+xml"))
+            },
+            onDismiss = { showIconPicker = false },
+        )
     }
 
     if (showGroupPrompt) {

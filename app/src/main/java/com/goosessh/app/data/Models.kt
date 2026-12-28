@@ -51,6 +51,9 @@ data class ConnectionProfile(
     val showUptimeStat: Boolean = false,
     val showNetworkStat: Boolean = false,
     val allowRemoteClipboard: Boolean = false,
+    val iconKind: String = "default", // default | builtin | emoji | image | svg
+    val iconValue: String = "",
+    val iconColorArgb: Long? = null,
 ) {
     fun displayName(): String = nickname.ifBlank { host.ifBlank { "New connection" } }
 
