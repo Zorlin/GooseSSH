@@ -210,26 +210,51 @@ fun SettingsScreen(
                     context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                         ?: error("Could not open backup file")
                 }
-                withContext(Dispatchers.Default) {
-                    repository.restoreEncryptedBackup(passphrase, text)
-                }
+                repository.restoreEncryptedBackup(
+                    passphrase = passphrase,
+                    envelope = text,
+                    protectBiometricKey = { plaintext ->
+                        val hostActivity = fragmentActivity
+                        if (hostActivity == null) {
+                            Result.failure(IllegalStateException("Biometric unlock is unavailable in this context"))
+                        } else {
+                            app.biometricCipher.encrypt(hostActivity, plaintext)
+                        }
+                    },
+                    deviceBoundKeyAvailable = { alias -> app.deviceBoundKeys.hasKey(alias) },
+                )
             }
             backupBusy = false
             pendingImportUri = null
-            result.onSuccess {
+            result.onSuccess { restore ->
                 app.biometricUnlockCache.clear()
                 val restored = repository.state.value.settings
+                val notes = mutableListOf<String>()
+                if (restore.biometricKeysRestored > 0) {
+                    notes += if (restore.biometricKeysRestored == 1) {
+                        "1 biometric-protected key was re-locked"
+                    } else {
+                        "${restore.biometricKeysRestored} biometric-protected keys were re-locked"
+                    }
+                }
+                if (restore.unavailableDeviceBoundKeys > 0) {
+                    notes += if (restore.unavailableDeviceBoundKeys == 1) {
+                        "1 device-bound key is not available on this device and was skipped"
+                    } else {
+                        "${restore.unavailableDeviceBoundKeys} device-bound keys are not available on this device and were skipped"
+                    }
+                }
                 if (restored.appLockEnabled && !biometricAvailable) {
                     repository.saveSettings(restored.copy(appLockEnabled = false))
                     app.appLock.syncEnabled(false)
-                    Toast.makeText(
-                        context,
-                        "Encrypted backup imported. App lock was disabled because biometrics are unavailable on this device.",
-                        Toast.LENGTH_LONG,
-                    ).show()
-                } else {
-                    Toast.makeText(context, "Encrypted backup imported", Toast.LENGTH_SHORT).show()
+                    notes += "App lock was disabled because biometrics are unavailable on this device"
                 }
+                val message = if (notes.isEmpty()) {
+                    "Encrypted backup imported"
+                } else {
+                    "Encrypted backup imported. ${notes.joinToString(". ")}."
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }.onFailure {
                 backupError = "Import failed: ${it.message ?: "unknown error"}"
                 Toast.makeText(context, backupError, Toast.LENGTH_LONG).show()
@@ -392,9 +417,14 @@ fun SettingsScreen(
                 ) {
                     Text("Encrypted backup", style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        "Export a passphrase-encrypted copy of connections, identities, snippets, known hosts, port forwards and settings. Biometric-locked keys require unlocking to export. Import replaces all current GooseSSH data.",
+                        "Export a passphrase-encrypted copy of connections, identities, snippets, known hosts, port forwards and settings. Import replaces all current GooseSSH data.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "Biometric-protected keys require unlocking to export and are re-locked with biometrics on import. Device-bound keys never leave this device's Keystore: a backup only stores a pointer to the alias, so they can only be restored on the same device while that key still exists; otherwise they are skipped with a warning.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -604,7 +634,7 @@ fun SettingsScreen(
     if (showExportPassphrase) {
         BackupPassphraseDialog(
             title = "Export encrypted backup",
-            message = "Choose a passphrase to encrypt this backup. You will need it to restore it on any device. Biometric-protected keys will prompt for biometrics during export; device-bound keys are excluded because they cannot leave their hardware.",
+            message = "Choose a passphrase to encrypt this backup. You will need it to restore it on any device. Biometric-protected keys prompt for biometrics during export and are re-locked with biometrics on import. Device-bound keys cannot leave their hardware: only a same-device pointer is stored, so they restore only on this device while the Keystore key exists.",
             confirmLabel = "Export",
             requireConfirm = true,
             busy = backupBusy,
@@ -617,7 +647,7 @@ fun SettingsScreen(
     if (showImportPassphrase) {
         BackupPassphraseDialog(
             title = "Import encrypted backup",
-            message = "Enter the backup passphrase. Importing replaces all current GooseSSH connections, identities, snippets, known hosts, port forwards and settings.",
+            message = "Enter the backup passphrase. Importing replaces all current GooseSSH connections, identities, snippets, known hosts, port forwards and settings. Biometric-protected keys will prompt for biometrics so they keep their protection; device-bound keys from another device cannot be restored.",
             confirmLabel = "Import",
             requireConfirm = false,
             busy = backupBusy,
