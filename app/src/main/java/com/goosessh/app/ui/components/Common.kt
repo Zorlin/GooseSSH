@@ -163,7 +163,7 @@ fun TextPromptDialog(
                     Text(message, style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(12.dp))
                 }
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = value,
                     onValueChange = { value = it },
                     label = { Text(label) },
@@ -243,13 +243,13 @@ fun SecretTextField(
     supportingText: String? = null,
 ) {
     var visible by remember { mutableStateOf(false) }
-    OutlinedTextField(
+    AppOutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
         singleLine = singleLine,
         modifier = modifier.fillMaxWidth(),
-        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        masked = !visible,
         supportingText = supportingText?.let { { Text(it) } },
         trailingIcon = {
             IconButton(onClick = { visible = !visible }) {

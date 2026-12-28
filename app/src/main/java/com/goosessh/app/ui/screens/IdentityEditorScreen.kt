@@ -1,5 +1,7 @@
 package com.goosessh.app.ui.screens
 
+import com.goosessh.app.ui.components.AppOutlinedTextField
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -344,14 +346,14 @@ fun IdentityEditorScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SectionTitle("Identity")
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = nickname,
                 onValueChange = { nickname = it },
                 label = { Text("Nickname (optional)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = username,
                 onValueChange = { username = it },
                 label = { Text("Username") },
@@ -588,7 +590,7 @@ fun IdentityEditorScreen(
             }
             if (publicKey.isNotBlank()) {
                 Text("Public key", style = MaterialTheme.typography.labelLarge)
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = publicKey,
                     onValueChange = {},
                     readOnly = true,
@@ -707,7 +709,7 @@ fun IdentityEditorScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedTextField(
+                    AppOutlinedTextField(
                         value = pastedKeyText,
                         onValueChange = { pastedKeyText = it },
                         label = { Text("PEM / OpenSSH private key") },

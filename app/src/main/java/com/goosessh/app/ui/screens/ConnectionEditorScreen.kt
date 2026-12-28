@@ -1,5 +1,7 @@
 package com.goosessh.app.ui.screens
 
+import com.goosessh.app.ui.components.AppOutlinedTextField
+
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -216,7 +218,7 @@ fun ConnectionEditorScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SectionTitle("Connection")
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = nickname,
                 onValueChange = { nickname = it },
                 label = { Text("Nickname (optional)") },
@@ -228,14 +230,14 @@ fun ConnectionEditorScreen(
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = host,
                 onValueChange = { host = it },
                 label = { Text("Host / address") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = port,
                 onValueChange = { input -> port = input.filter { it.isDigit() }.take(5) },
                 label = { Text("Port") },

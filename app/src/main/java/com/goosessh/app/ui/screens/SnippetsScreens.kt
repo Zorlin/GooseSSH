@@ -1,5 +1,7 @@
 package com.goosessh.app.ui.screens
 
+import com.goosessh.app.ui.components.AppOutlinedTextField
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -156,14 +158,14 @@ fun SnippetEditorScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = nickname,
                 onValueChange = { nickname = it },
                 label = { Text("Nickname (optional)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = content,
                 onValueChange = { content = it },
                 label = { Text("Command / script") },

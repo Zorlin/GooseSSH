@@ -1,5 +1,7 @@
 package com.goosessh.app.plugins.history
 
+import com.goosessh.app.ui.components.AppOutlinedTextField
+
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -85,7 +87,7 @@ fun HistoryScreen(plugin: HistoryPlugin) {
             )
         }
 
-        OutlinedTextField(
+        AppOutlinedTextField(
             value = query,
             onValueChange = { query = it },
             label = { Text("Search commands (substring or fuzzy)") },

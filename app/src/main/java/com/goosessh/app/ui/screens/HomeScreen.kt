@@ -1,5 +1,7 @@
 package com.goosessh.app.ui.screens
 
+import com.goosessh.app.ui.components.AppOutlinedTextField
+
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -400,14 +402,14 @@ private fun QuickConnectDialog(
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = host,
                     onValueChange = { host = it },
                     label = { Text("Host (or user@host)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = port,
                     onValueChange = { input -> port = input.filter { it.isDigit() }.take(5) },
                     label = { Text("Port") },
@@ -415,7 +417,7 @@ private fun QuickConnectDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
                     label = { Text("Username") },

@@ -1,5 +1,7 @@
 package com.goosessh.app.ui.screens
 
+import com.goosessh.app.ui.components.AppOutlinedTextField
+
 import android.Manifest
 import android.app.Activity
 import android.content.ClipboardManager
@@ -1193,7 +1195,7 @@ private fun SaveSnippetDialog(
         title = { Text("Save as snippet") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = nickname,
                     onValueChange = { nickname = it },
                     label = { Text("Nickname (optional)") },
@@ -1589,12 +1591,12 @@ private fun PromptField(
     value: String,
     onValueChange: (String) -> Unit,
 ) {
-    OutlinedTextField(
+    AppOutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(field.label.ifBlank { "Response" }) },
         singleLine = true,
-        visualTransformation = if (field.secret) PasswordVisualTransformation() else VisualTransformation.None,
+        masked = field.secret,
         modifier = Modifier.fillMaxWidth(),
     )
 }
