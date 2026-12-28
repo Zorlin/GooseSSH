@@ -37,7 +37,8 @@ class SessionManager(private val appContext: Context) {
         spec: SessionSpec,
         repository: AppRepository,
         palette: TerminalPalette,
-        vibrateOnBell: Boolean,
+        bellMode: Int,
+        maxScrollbackLines: Int,
         replace: Boolean = false,
     ): TerminalSession {
         val key = keyFor(spec)
@@ -51,7 +52,8 @@ class SessionManager(private val appContext: Context) {
             repository = repository,
             spec = spec,
             palette = palette,
-            vibrateOnBell = vibrateOnBell,
+            initialBellMode = bellMode,
+            maxScrollbackLines = maxScrollbackLines,
         )
         _sessions.update { it + (key to created) }
         scope.launch {

@@ -100,6 +100,7 @@ import com.goosessh.app.data.SessionSpec
 import com.goosessh.app.data.Snippet
 import com.goosessh.app.ssh.InputField
 import com.goosessh.app.ssh.SessionStatus
+import com.goosessh.app.ssh.TerminalEvent
 import com.goosessh.app.ssh.TerminalPrompt
 import com.goosessh.app.ssh.TerminalSession
 import com.goosessh.app.ui.components.ConnectionStatusDot
@@ -112,6 +113,7 @@ import kotlinx.coroutines.delay
 import org.connectbot.sshlib.AuthResult
 import org.connectbot.terminal.DelKeyMode
 import org.connectbot.terminal.ModifierManager
+import org.connectbot.terminal.RightAltMode
 import org.connectbot.terminal.SelectionController
 import org.connectbot.terminal.SelectionMode
 import org.connectbot.terminal.Terminal
@@ -184,9 +186,29 @@ fun TerminalScreen(
             spec = spec,
             repository = repository,
             palette = palette,
-            vibrateOnBell = settings.bellVibrate,
+            bellMode = settings.bellMode,
+            maxScrollbackLines = settings.scrollbackLines,
             replace = retryToken > 0,
         )
+    }
+    LaunchedEffect(settings.bellMode) {
+        session.updateBellMode(settings.bellMode)
+    }
+    LaunchedEffect(session) {
+        session.events.collect { event ->
+            when (event) {
+                is TerminalEvent.Notice -> Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
+                is TerminalEvent.OpenBrowser -> {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("http://localhost:${event.localPort}")),
+                        )
+                    }.onFailure {
+                        Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
     }
     LaunchedEffect(sessionKey) {
         sessionManager.foreground(sessionKey)
@@ -887,6 +909,7 @@ fun TerminalScreen(
                         focusRequester = focusRequester,
                         modifierManager = tracker,
                         delKeyMode = if (spec.backspaceMode == 1) DelKeyMode.Backspace else DelKeyMode.Delete,
+                        rightAltMode = if (settings.rightAltMode == 1) RightAltMode.Meta else RightAltMode.CharacterModifier,
                         onTerminalTap = {
                             if (settings.showExtraKeys) {
                                 val bringingBackRibbon = extraKeysHidden

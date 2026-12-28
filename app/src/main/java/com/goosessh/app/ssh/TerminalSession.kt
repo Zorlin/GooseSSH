@@ -1,8 +1,12 @@
 package com.goosessh.app.ssh
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationEffect
@@ -11,6 +15,9 @@ import android.os.VibratorManager
 import android.util.Base64
 import android.util.Log
 import androidx.compose.ui.graphics.Color
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.goosessh.app.R
 import com.goosessh.app.data.AppRepository
 import com.goosessh.app.data.HostKeyRecord
 import com.goosessh.app.data.PortForward
@@ -29,8 +36,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,6 +75,11 @@ sealed interface SessionStatus {
     data class Exited(val exit: SessionExit? = null) : SessionStatus
     data class Disconnected(val reason: String? = null) : SessionStatus
     data class Failed(val message: String) : SessionStatus
+}
+
+sealed interface TerminalEvent {
+    data class Notice(val message: String) : TerminalEvent
+    data class OpenBrowser(val localPort: Int) : TerminalEvent
 }
 
 data class InputField(
@@ -104,7 +119,8 @@ class TerminalSession(
     private val repository: AppRepository,
     val spec: SessionSpec,
     palette: TerminalPalette,
-    private val vibrateOnBell: Boolean,
+    initialBellMode: Int = 0,
+    maxScrollbackLines: Int = 5000,
 ) : AutoCloseable {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -130,6 +146,11 @@ class TerminalSession(
 
     private val _clipboardRequest = MutableStateFlow<ClipboardRequest?>(null)
     val clipboardRequest: StateFlow<ClipboardRequest?> = _clipboardRequest.asStateFlow()
+
+    private val _events = MutableSharedFlow<TerminalEvent>(extraBufferCapacity = 16)
+    val events: SharedFlow<TerminalEvent> = _events.asSharedFlow()
+
+    @Volatile private var bellMode = initialBellMode.coerceIn(0, 2)
 
     @Volatile private var statsCpu = true
     @Volatile private var statsRam = true
@@ -163,7 +184,7 @@ class TerminalSession(
         onClipboardCopy = { text -> handleRemoteClipboardCopy(text) },
         autoDetectUrls = false,
         boldAsBright = true,
-        maxScrollbackLines = 5_000,
+        maxScrollbackLines = maxScrollbackLines.coerceIn(500, 50_000),
     )
 
     init {
@@ -173,6 +194,10 @@ class TerminalSession(
 
     fun applyPalette(palette: TerminalPalette) {
         emulator.applyColorScheme(palette.ansi, palette.foreground, palette.background)
+    }
+
+    fun updateBellMode(mode: Int) {
+        bellMode = mode.coerceIn(0, 2)
     }
 
     fun respondToHostKey(prompt: TerminalPrompt.HostKey, accept: Boolean) {
@@ -194,7 +219,7 @@ class TerminalSession(
     }
 
     fun runSnippet(text: String) {
-        val content = text.trimEnd()
+        val content = expandSnippetVariables(text, spec).trimEnd()
         if (content.isEmpty()) return
         scope.launch {
             val session = sshSession ?: return@launch
@@ -251,9 +276,20 @@ class TerminalSession(
         if (_status.value !is SessionStatus.Connected) return
         if (!activeForwardIds.add(forward.id)) return
         scope.launch {
-            if (!launchPortForward(ssh, forward)) {
+            val error = launchPortForward(ssh, forward)
+            if (error != null) {
                 activeForwardIds.remove(forward.id)
+                _events.tryEmit(TerminalEvent.Notice("Port forward failed: ${forward.displayName()} — $error"))
+            } else {
+                notifyForwardActive(forward)
             }
+        }
+    }
+
+    private fun notifyForwardActive(forward: PortForward) {
+        _events.tryEmit(TerminalEvent.Notice("Port forward active: ${forward.displayName()}"))
+        if (forward.openInBrowser && forward.mode == PortForwardMode.LOCAL) {
+            _events.tryEmit(TerminalEvent.OpenBrowser(forward.localPort))
         }
     }
 
@@ -413,7 +449,7 @@ class TerminalSession(
             launchDisconnectWatcher(ssh)
             launchExitWatcher(session)
 
-            val snippet = spec.runSnippet
+            val snippet = spec.runSnippet?.let { expandSnippetVariables(it, spec) }
             if (!snippet.isNullOrBlank()) {
                 scope.launch {
                     delay(450)
@@ -688,15 +724,20 @@ class TerminalSession(
             for (forward in enabledForwards) {
                 if (closed.get()) break
                 if (!activeForwardIds.add(forward.id)) continue
-                if (!launchPortForward(ssh, forward)) {
+                val error = launchPortForward(ssh, forward)
+                if (error != null) {
                     activeForwardIds.remove(forward.id)
+                    _events.tryEmit(TerminalEvent.Notice("Port forward failed: ${forward.displayName()} — $error"))
+                } else {
+                    notifyForwardActive(forward)
                 }
             }
         }
     }
 
-    private suspend fun launchPortForward(ssh: SshClient, forward: PortForward): Boolean {
-        val started = runCatching {
+    /** Returns null on success, or a human-readable error message on failure. */
+    private suspend fun launchPortForward(ssh: SshClient, forward: PortForward): String? {
+        val result = runCatching {
             when (forward.mode) {
                 PortForwardMode.LOCAL -> ssh.localPortForward(
                     bindPort = forward.localPort,
@@ -711,16 +752,13 @@ class TerminalSession(
                     localPort = forward.remotePort,
                 )
             }
-        }.getOrElse { error ->
-            Log.w("TerminalSession", "Port forward setup failed: ${error.message}")
-            null
         }
-        if (started == null) {
-            Log.w("TerminalSession", "Could not start port forward ${forward.displayName()}")
-            return false
+        val started = result.getOrElse { error ->
+            Log.w("TerminalSession", "Port forward setup failed: ${error.message}")
+            return error.message ?: error::class.simpleName ?: "unknown error"
         }
         portForwarders.add(started)
-        return true
+        return null
     }
 
     private suspend fun stopPortForwards() {
@@ -1011,7 +1049,18 @@ class TerminalSession(
     }
 
     private fun ringBell() {
-        if (!vibrateOnBell) return
+        when (bellMode) {
+            1 -> vibrateBell()
+            2 -> {
+                val notificationsAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (notificationsAllowed) notifyBell() else vibrateBell()
+            }
+        }
+    }
+
+    private fun vibrateBell() {
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val manager = appContext.getSystemService(VibratorManager::class.java)
@@ -1025,6 +1074,30 @@ class TerminalSession(
         }
     }
 
+    private fun notifyBell() {
+        runCatching {
+            val manager = appContext.getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    BELL_CHANNEL_ID,
+                    "Terminal bell",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = "Notifications when remote programs ring the terminal bell"
+                }
+                manager.createNotificationChannel(channel)
+            }
+            val notification = NotificationCompat.Builder(appContext, BELL_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(spec.displayName())
+                .setContentText("Terminal bell")
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .build()
+            manager.notify(BELL_NOTIFICATION_ID, notification)
+        }
+    }
+
     private fun copyToClipboard(text: String): Boolean = runCatching {
         val clipboard = appContext.getSystemService(ClipboardManager::class.java) ?: return false
         clipboard.setPrimaryClip(ClipData.newPlainText("GooseSSH", text))
@@ -1035,6 +1108,8 @@ class TerminalSession(
 
 private const val STATS_HISTORY_SIZE = 30
 private const val MAX_TRANSCRIPT_BYTES = 4 * 1024 * 1024
+private const val BELL_CHANNEL_ID = "goosessh_terminal_bell"
+private const val BELL_NOTIFICATION_ID = 2001
 private const val REMOTE_STATS_COMMAND =
     "echo __GOOSE_STAT__; cat /proc/stat 2>/dev/null; " +
         "echo __GOOSE_MEM__; cat /proc/meminfo 2>/dev/null; " +

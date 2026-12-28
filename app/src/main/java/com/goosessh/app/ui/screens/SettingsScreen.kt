@@ -163,11 +163,36 @@ fun SettingsScreen(
                         enabled = settings.showExtraKeys,
                         onChange = { repository.saveSettings(settings.copy(extraKeysAbove = it)) },
                     )
-                    ToggleRow(
-                        title = "Vibrate on terminal bell",
-                        subtitle = "Feedback when remote programs ring the bell",
-                        checked = settings.bellVibrate,
-                        onChange = { repository.saveSettings(settings.copy(bellVibrate = it)) },
+                    DropdownSelector(
+                        label = "Terminal bell",
+                        selectedLabel = when (settings.bellMode) {
+                            1 -> "Vibrate"
+                            2 -> "Notification"
+                            else -> "Off"
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        options = listOf(
+                            "Off" to { repository.saveSettings(settings.copy(bellMode = 0)) },
+                            "Vibrate" to { repository.saveSettings(settings.copy(bellMode = 1)) },
+                            "Notification" to { repository.saveSettings(settings.copy(bellMode = 2)) },
+                        ),
+                    )
+                    DropdownSelector(
+                        label = "Right Alt key",
+                        selectedLabel = if (settings.rightAltMode == 1) "Meta (Esc prefix)" else "Character modifier (AltGr)",
+                        modifier = Modifier.fillMaxWidth(),
+                        options = listOf(
+                            "Character modifier (AltGr)" to { repository.saveSettings(settings.copy(rightAltMode = 0)) },
+                            "Meta (Esc prefix)" to { repository.saveSettings(settings.copy(rightAltMode = 1)) },
+                        ),
+                    )
+                    DropdownSelector(
+                        label = "Scrollback lines",
+                        selectedLabel = settings.scrollbackLines.toString(),
+                        modifier = Modifier.fillMaxWidth(),
+                        options = listOf(1000, 2500, 5000, 10000, 20000, 50000).map { lines ->
+                            lines.toString() to { repository.saveSettings(settings.copy(scrollbackLines = lines)) }
+                        },
                     )
                 }
             }
