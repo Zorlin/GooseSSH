@@ -58,6 +58,22 @@ class AppRepositoryPersistenceTest {
     private fun newScope(): CoroutineScope =
         CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private fun restoreBackup(
+        repo: AppRepository,
+        backup: String,
+        protectBiometricKey: suspend (String) -> Result<String> = {
+            Result.failure(BackupFormatException("Unexpected biometric key in test backup"))
+        },
+        deviceBoundKeyAvailable: (String) -> Boolean = { false },
+    ): BackupRestoreResult = runBlocking {
+        repo.restoreEncryptedBackup(
+            passphrase = "backup-pass",
+            envelope = backup,
+            protectBiometricKey = protectBiometricKey,
+            deviceBoundKeyAvailable = deviceBoundKeyAvailable,
+        )
+    }
+
     @Test
     fun unreadableSecretCiphertextSurvivesLaterSaves() {
         val file = File(tempFolder.root, "state.json")
@@ -381,7 +397,7 @@ class AppRepositoryPersistenceTest {
         val scope3 = newScope()
         try {
             val repo = newRepository(restoredFile, FakeSecretCodec(), scope3)
-            repo.restoreEncryptedBackup("backup-pass", backup)
+            restoreBackup(repo, backup)
             assertTrue(repo.state.value.connections.single { it.id == "prod" }.requireBiometricUnlock)
             assertFalse(repo.state.value.connections.single { it.id == "lab" }.requireBiometricUnlock)
         } finally {
@@ -553,7 +569,7 @@ class AppRepositoryPersistenceTest {
         val scope2 = newScope()
         try {
             val repo = newRepository(file2, FakeSecretCodec(), scope2)
-            repo.restoreEncryptedBackup("backup-pass", backup)
+            restoreBackup(repo, backup)
             runBlocking { repo.awaitPersistence() }
             val state = repo.state.value
             val identity = state.identities.single()
@@ -575,7 +591,7 @@ class AppRepositoryPersistenceTest {
     }
 
     @Test
-    fun deviceBoundKeyRoundTripsButIsExcludedFromBackups() {
+    fun deviceBoundKeyBackupRestoresKeystorePointerOnlyWhenKeyExists() {
         val file = File(tempFolder.root, "state.json")
         val scope1 = newScope()
         val backup: String
@@ -600,6 +616,12 @@ class AppRepositoryPersistenceTest {
                 json.getJSONArray("identities").getJSONObject(0).getString("privateKey"),
             )
             backup = repo.createEncryptedBackup("backup-pass", emptyMap())
+            val payload = JSONObject(BackupCrypto.decrypt("backup-pass".toCharArray(), backup))
+            assertEquals(2, payload.getInt("version"))
+            val backedUpIdentity = payload.getJSONArray("identities").getJSONObject(0)
+            assertEquals("device_bound", backedUpIdentity.getString("privateKeyProtection"))
+            assertEquals("device-alias-1", backedUpIdentity.getString("privateKeyAlias"))
+            assertEquals("", backedUpIdentity.getString("privateKey"))
         } finally {
             scope1.cancel()
         }
@@ -620,22 +642,43 @@ class AppRepositoryPersistenceTest {
             scope2.cancel()
         }
 
-        val restoredFile = File(tempFolder.root, "restored.json")
+        val sameDeviceFile = File(tempFolder.root, "same-device.json")
         val scope3 = newScope()
         try {
-            val repo = newRepository(restoredFile, FakeSecretCodec(), scope3)
-            repo.restoreEncryptedBackup("backup-pass", backup)
+            val repo = newRepository(sameDeviceFile, FakeSecretCodec(), scope3)
+            val result = restoreBackup(
+                repo,
+                backup,
+                deviceBoundKeyAvailable = { it == "device-alias-1" },
+            )
+            val restored = repo.state.value.identities.single()
+            assertEquals(Secret.DeviceBound("device-alias-1"), restored.privateKey)
+            assertEquals(Secret.Available("pw"), restored.password)
+            assertEquals("ecdsa-sha2-nistp256 AAAA goosessh-device", restored.publicKey)
+            assertEquals(1, result.deviceBoundKeysRestored)
+            assertEquals(0, result.unavailableDeviceBoundKeys)
+        } finally {
+            scope3.cancel()
+        }
+
+        val otherDeviceFile = File(tempFolder.root, "other-device.json")
+        val scope4 = newScope()
+        try {
+            val repo = newRepository(otherDeviceFile, FakeSecretCodec(), scope4)
+            val result = restoreBackup(repo, backup, deviceBoundKeyAvailable = { false })
             val restored = repo.state.value.identities.single()
             assertEquals(Secret.Absent, restored.privateKey)
             assertEquals(Secret.Available("pw"), restored.password)
             assertEquals("ecdsa-sha2-nistp256 AAAA goosessh-device", restored.publicKey)
+            assertEquals(0, result.deviceBoundKeysRestored)
+            assertEquals(1, result.unavailableDeviceBoundKeys)
         } finally {
-            scope3.cancel()
+            scope4.cancel()
         }
     }
 
     @Test
-    fun encryptedBackupRequiresUnlockForBiometricLockedKey() {
+    fun encryptedBackupRequiresUnlockAndRelocksBiometricProtectedKeyOnRestore() {
         val file = File(tempFolder.root, "state.json")
         val scope = newScope()
         try {
@@ -654,8 +697,115 @@ class AppRepositoryPersistenceTest {
                 // expected
             }
             val backup = repo.createEncryptedBackup("backup-pass", mapOf("bio-id" to "PLAINTEXT KEY"))
-            repo.restoreEncryptedBackup("backup-pass", backup)
-            assertEquals(Secret.Available("PLAINTEXT KEY"), repo.state.value.identities.single().privateKey)
+            val payload = JSONObject(BackupCrypto.decrypt("backup-pass".toCharArray(), backup))
+            assertEquals(
+                "biometric",
+                payload.getJSONArray("identities").getJSONObject(0).getString("privateKeyProtection"),
+            )
+
+            val restoredFile = File(tempFolder.root, "restored.json")
+            val scope2 = newScope()
+            try {
+                val restoredRepo = newRepository(restoredFile, FakeSecretCodec(), scope2)
+                var promptedPlaintext: String? = null
+                val result = restoreBackup(
+                    restoredRepo,
+                    backup,
+                    protectBiometricKey = { plaintext ->
+                        promptedPlaintext = plaintext
+                        Result.success("bio1:new-iv:rewrapped")
+                    },
+                )
+                assertEquals("PLAINTEXT KEY", promptedPlaintext)
+                assertEquals(
+                    Secret.BiometricLocked("bio1:new-iv:rewrapped"),
+                    restoredRepo.state.value.identities.single().privateKey,
+                )
+                assertEquals(1, result.biometricKeysRestored)
+            } finally {
+                scope2.cancel()
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun failedBiometricRelockLeavesExistingStateUntouched() {
+        val sourceFile = File(tempFolder.root, "source.json")
+        val sourceScope = newScope()
+        val backup: String
+        try {
+            val source = newRepository(sourceFile, FakeSecretCodec(), sourceScope)
+            source.saveIdentity(
+                Identity(
+                    id = "bio-id",
+                    username = "alice",
+                    privateKey = Secret.BiometricLocked("bio1:iv:cipher"),
+                ),
+            )
+            backup = source.createEncryptedBackup("backup-pass", mapOf("bio-id" to "PLAINTEXT KEY"))
+        } finally {
+            sourceScope.cancel()
+        }
+
+        val targetFile = File(tempFolder.root, "target.json")
+        val targetScope = newScope()
+        try {
+            val target = newRepository(targetFile, FakeSecretCodec(), targetScope)
+            target.saveIdentity(Identity(id = "existing", username = "keep-me"))
+            try {
+                restoreBackup(
+                    target,
+                    backup,
+                    protectBiometricKey = { Result.failure(IllegalStateException("Biometric cancelled")) },
+                )
+                fail("Expected biometric relock failure to abort import")
+            } catch (_: BackupFormatException) {
+                // expected
+            }
+            assertEquals("existing", target.state.value.identities.single().id)
+            assertEquals("keep-me", target.state.value.identities.single().username)
+        } finally {
+            targetScope.cancel()
+        }
+    }
+
+    @Test
+    fun legacyVersionOneBackupRestoresKeysAsStandard() {
+        val payload = """
+            {
+              "format": "goosessh-backup-state",
+              "version": 1,
+              "identities": [{
+                "id": "legacy-id",
+                "nickname": "legacy",
+                "username": "alice",
+                "password": "pw",
+                "privateKey": "LEGACY KEY",
+                "passphrase": "",
+                "publicKey": "ssh-ed25519 AAAA legacy"
+              }],
+              "connections": [],
+              "groups": [],
+              "snippets": [],
+              "portForwards": [],
+              "knownHosts": [],
+              "settings": {}
+            }
+        """.trimIndent()
+        val backup = BackupCrypto.encrypt("backup-pass".toCharArray(), payload, iterations = 10_000)
+        val file = File(tempFolder.root, "legacy.json")
+        val scope = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope)
+            val result = restoreBackup(repo, backup)
+            val identity = repo.state.value.identities.single()
+            assertEquals(Secret.Available("LEGACY KEY"), identity.privateKey)
+            assertEquals(Secret.Available("pw"), identity.password)
+            assertEquals("ssh-ed25519 AAAA legacy", identity.publicKey)
+            assertEquals(0, result.biometricKeysRestored)
+            assertEquals(0, result.unavailableDeviceBoundKeys)
         } finally {
             scope.cancel()
         }

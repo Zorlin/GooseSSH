@@ -85,6 +85,9 @@ class DeviceBoundKeyManager(context: Context) {
         return encodeSshSignature(sshAlgorithmName, signRaw(privateKey, jcaAlgorithm, data))
     }
 
+    fun hasKey(alias: String): Boolean =
+        runCatching { keyStore().containsAlias(alias) }.getOrDefault(false)
+
     fun delete(alias: String) {
         runCatching { keyStore().deleteEntry(alias) }
     }

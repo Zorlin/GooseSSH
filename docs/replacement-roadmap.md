@@ -52,10 +52,10 @@ this document tracks what remains for full parity.
       confirmation (blocked for protected keys), per-host known-host management, and per-key
       protection levels with identity-card badges: **Biometric protected** (lock an existing,
       imported, or generated key at any time with a hardware/biometric-bound Keystore wrapper,
-      biometric prompt on use, backup export prompts biometrics) and **Device bound**
+      biometric prompt on use, backup export prompts biometrics and import re-locks with biometrics) and **Device bound**
       (non-exportable Android Keystore hardware key using StrongBox for ECDSA where available
       and TEE for RSA; SSH signing happens inside secure hardware via sshlib `AuthHandler`;
-      excluded from backups).
+      key material excluded from backups, with same-device alias pointer restore after import).
 - [ ] **Terminal polish**: URL click/hyperlink handling, scrollback settings, right-Alt
       behaviour, mouse input/clicks/drags/wheel/alternate-scroll, larger ribbon glyphs, bell
       modes done; terminal search, custom extra-key layout editor, dynamic terminal font

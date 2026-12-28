@@ -25,6 +25,12 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.KeyPairGenerator
 
+data class BackupRestoreResult(
+    val biometricKeysRestored: Int = 0,
+    val deviceBoundKeysRestored: Int = 0,
+    val unavailableDeviceBoundKeys: Int = 0,
+)
+
 /**
  * Local, offline-first store for connections, identities, snippets, known hosts and settings.
  * Credential fields are encrypted with [SecretCipher] before being written to disk.
@@ -39,6 +45,10 @@ class AppRepository internal constructor(
         cipher = SecretCipher(),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     )
+
+    private companion object {
+        const val BACKUP_PAYLOAD_VERSION = 2
+    }
 
     private val stateLock = Any()
     private val _state = MutableStateFlow(load())
@@ -302,19 +312,39 @@ class AppRepository internal constructor(
         return BackupCrypto.encrypt(passphrase.toCharArray(), payload)
     }
 
-    fun restoreEncryptedBackup(passphrase: String, envelope: String) {
-        val payload = BackupCrypto.decrypt(passphrase.toCharArray(), envelope)
-        val restored = parseBackupPayload(payload)
-        synchronized(stateLock) {
-            _state.value = restored
+    suspend fun restoreEncryptedBackup(
+        passphrase: String,
+        envelope: String,
+        protectBiometricKey: suspend (String) -> Result<String>,
+        deviceBoundKeyAvailable: (String) -> Boolean,
+    ): BackupRestoreResult {
+        val payload = withContext(Dispatchers.Default) {
+            BackupCrypto.decrypt(passphrase.toCharArray(), envelope)
         }
-        persist(restored)
+        val parsed = parseBackupPayload(payload, protectBiometricKey, deviceBoundKeyAvailable)
+        synchronized(stateLock) {
+            _state.value = parsed.state
+        }
+        persist(parsed.state)
+        return parsed.result
     }
+
+    private data class ParsedBackup(
+        val state: AppState,
+        val result: BackupRestoreResult,
+    )
+
+    private data class ParsedBackupIdentity(
+        val identity: Identity,
+        val biometricRestored: Boolean = false,
+        val deviceBoundRestored: Boolean = false,
+        val deviceBoundUnavailable: Boolean = false,
+    )
 
     private fun serializeBackupPayload(state: AppState, unlockedPrivateKeys: Map<String, String>): String {
         val root = JSONObject()
         root.put("format", "goosessh-backup-state")
-        root.put("version", 1)
+        root.put("version", BACKUP_PAYLOAD_VERSION)
         root.put("identities", JSONArray().apply {
             state.identities.forEach { put(identityToBackupJson(it, unlockedPrivateKeys)) }
         })
@@ -336,24 +366,69 @@ class AppRepository internal constructor(
             is Secret.DeviceBound -> ""
             is Secret.Unreadable -> error("The $label for ${identity.displayName()} could not be read; cannot back it up")
         }
+        val protection: String
+        val privateKeyValue: String
+        val deviceBoundAlias: String?
+        when (val key = identity.privateKey) {
+            is Secret.DeviceBound -> {
+                protection = "device_bound"
+                privateKeyValue = ""
+                deviceBoundAlias = key.alias
+            }
+            is Secret.BiometricLocked -> {
+                protection = "biometric"
+                privateKeyValue = exportSecret(key, "private key", unlockedPrivateKeys[identity.id])
+                deviceBoundAlias = null
+            }
+            else -> {
+                protection = "standard"
+                privateKeyValue = exportSecret(key, "private key", unlockedPrivateKeys[identity.id])
+                deviceBoundAlias = null
+            }
+        }
         return JSONObject().apply {
             put("id", identity.id)
             put("nickname", identity.nickname)
             put("username", identity.username)
             put("password", exportSecret(identity.password, "password"))
-            put("privateKey", exportSecret(identity.privateKey, "private key", unlockedPrivateKeys[identity.id]))
+            put("privateKey", privateKeyValue)
+            put("privateKeyProtection", protection)
+            if (deviceBoundAlias != null) {
+                put("privateKeyAlias", deviceBoundAlias)
+            }
             put("passphrase", exportSecret(identity.passphrase, "passphrase"))
             put("publicKey", identity.publicKey)
         }
     }
 
-    private fun parseBackupPayload(payload: String): AppState {
+    private suspend fun parseBackupPayload(
+        payload: String,
+        protectBiometricKey: suspend (String) -> Result<String>,
+        deviceBoundKeyAvailable: (String) -> Boolean,
+    ): ParsedBackup {
         val root = JSONObject(payload)
-        if (root.optString("format") != "goosessh-backup-state" || root.optInt("version", -1) != 1) {
+        val version = root.optInt("version", -1)
+        if (root.optString("format") != "goosessh-backup-state" || version !in 1..BACKUP_PAYLOAD_VERSION) {
             throw BackupFormatException("Unsupported backup payload")
         }
-        return AppState(
-            identities = root.optJSONArray("identities").objects().map(::parseBackupIdentity),
+        var biometricRestored = 0
+        var deviceBoundRestored = 0
+        var deviceBoundUnavailable = 0
+        val identities = mutableListOf<Identity>()
+        for (obj in root.optJSONArray("identities").objects()) {
+            val parsed = parseBackupIdentity(
+                obj = obj,
+                version = version,
+                protectBiometricKey = protectBiometricKey,
+                deviceBoundKeyAvailable = deviceBoundKeyAvailable,
+            )
+            identities += parsed.identity
+            if (parsed.biometricRestored) biometricRestored++
+            if (parsed.deviceBoundRestored) deviceBoundRestored++
+            if (parsed.deviceBoundUnavailable) deviceBoundUnavailable++
+        }
+        val state = AppState(
+            identities = identities,
             connections = root.optJSONArray("connections").objects().map(::parseConnection),
             groups = root.optJSONArray("groups").objects().map(::parseGroup),
             snippets = root.optJSONArray("snippets").objects().map(::parseSnippet),
@@ -361,21 +436,75 @@ class AppRepository internal constructor(
             knownHosts = root.optJSONArray("knownHosts").objects().map(::parseHostKey),
             settings = root.optJSONObject("settings")?.let(::parseSettings) ?: AppSettings(),
         )
+        return ParsedBackup(
+            state = state,
+            result = BackupRestoreResult(
+                biometricKeysRestored = biometricRestored,
+                deviceBoundKeysRestored = deviceBoundRestored,
+                unavailableDeviceBoundKeys = deviceBoundUnavailable,
+            ),
+        )
     }
 
-    private fun parseBackupIdentity(obj: JSONObject): Identity {
+    private suspend fun parseBackupIdentity(
+        obj: JSONObject,
+        version: Int,
+        protectBiometricKey: suspend (String) -> Result<String>,
+        deviceBoundKeyAvailable: (String) -> Boolean,
+    ): ParsedBackupIdentity {
         fun importSecret(key: String): Secret {
             val value = obj.optString(key)
             return if (value.isEmpty()) Secret.Absent else Secret.Available(value)
         }
-        return Identity(
+        val rawPrivateKey = obj.optString("privateKey")
+        val protection = if (version >= 2) {
+            obj.optString("privateKeyProtection", "standard").ifBlank { "standard" }.lowercase()
+        } else {
+            "standard"
+        }
+        var biometricRestored = false
+        var deviceBoundRestored = false
+        var deviceBoundUnavailable = false
+        val privateKey: Secret = when (protection) {
+            "biometric" -> {
+                if (rawPrivateKey.isEmpty()) {
+                    throw BackupFormatException("Backup is missing a biometric-protected private key")
+                }
+                val relocked = protectBiometricKey(rawPrivateKey).getOrElse { failure ->
+                    throw BackupFormatException(
+                        "Could not re-protect biometric key: ${failure.message ?: "biometric authentication failed"}",
+                    )
+                }
+                biometricRestored = true
+                Secret.BiometricLocked(relocked)
+            }
+            "device_bound" -> {
+                val alias = obj.optString("privateKeyAlias")
+                if (alias.isNotBlank() && deviceBoundKeyAvailable(alias)) {
+                    deviceBoundRestored = true
+                    Secret.DeviceBound(alias)
+                } else {
+                    deviceBoundUnavailable = true
+                    Secret.Absent
+                }
+            }
+            "standard" -> if (rawPrivateKey.isEmpty()) Secret.Absent else Secret.Available(rawPrivateKey)
+            else -> throw BackupFormatException("Unsupported private key protection: $protection")
+        }
+        val identity = Identity(
             id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
             nickname = obj.optString("nickname"),
             username = obj.optString("username"),
             password = importSecret("password"),
-            privateKey = importSecret("privateKey"),
+            privateKey = privateKey,
             passphrase = importSecret("passphrase"),
             publicKey = obj.optString("publicKey"),
+        )
+        return ParsedBackupIdentity(
+            identity = identity,
+            biometricRestored = biometricRestored,
+            deviceBoundRestored = deviceBoundRestored,
+            deviceBoundUnavailable = deviceBoundUnavailable,
         )
     }
 
