@@ -425,7 +425,7 @@ fun IdentityEditorScreen(
                         text = if (protectionEnabled) {
                             "Choose how this key is protected"
                         } else {
-                            "Standard: no fingerprint prompt; copyable and backupable"
+                            "Standard: no fingerprint prompt; copy and backup allowed"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -444,8 +444,8 @@ fun IdentityEditorScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ProtectionChoiceButton(
-                        title = "Biometric",
-                        subtitle = "Fingerprint unlock · backupable",
+                        title = "Biometric protected",
+                        subtitle = "Fingerprint unlock · backup allowed",
                         selected = keyProtection == KeyProtectionLevel.BIOMETRIC,
                         onClick = {
                             if (existingDeviceBound) {
@@ -460,7 +460,7 @@ fun IdentityEditorScreen(
                     )
                     ProtectionChoiceButton(
                         title = "Device bound",
-                        subtitle = "Hardware key · no backups",
+                        subtitle = "No backup or export",
                         selected = keyProtection == KeyProtectionLevel.DEVICE_BOUND,
                         onClick = {
                             if (existingDeviceBound) {
@@ -492,7 +492,11 @@ fun IdentityEditorScreen(
                             "Generated inside Android Keystore secure hardware (StrongBox where available) and signs SSH logins inside secure hardware. Permanently non-exportable and excluded from backups. After generating, add the new public key to the server."
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (keyProtection == KeyProtectionLevel.DEVICE_BOUND) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
             Text("Key type", style = MaterialTheme.typography.labelLarge)
