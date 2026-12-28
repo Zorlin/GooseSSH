@@ -565,6 +565,7 @@ class AppRepository internal constructor(
         put("showUptimeStat", connection.showUptimeStat)
         put("showNetworkStat", connection.showNetworkStat)
         put("allowRemoteClipboard", connection.allowRemoteClipboard)
+        put("requireBiometricUnlock", connection.requireBiometricUnlock)
         put("iconKind", connection.iconKind)
         put("iconValue", connection.iconValue)
         if (connection.iconColorArgb != null) {
@@ -595,6 +596,7 @@ class AppRepository internal constructor(
         showUptimeStat = obj.optBoolean("showUptimeStat", false),
         showNetworkStat = obj.optBoolean("showNetworkStat", false),
         allowRemoteClipboard = obj.optBoolean("allowRemoteClipboard", false),
+        requireBiometricUnlock = obj.optBoolean("requireBiometricUnlock", false),
         iconKind = obj.optString("iconKind", "default").ifBlank { "default" },
         iconValue = obj.optString("iconValue"),
         iconColorArgb = if (obj.has("iconColorArgb") && !obj.isNull("iconColorArgb")) {

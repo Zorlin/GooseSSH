@@ -12,10 +12,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
 import com.goosessh.app.GooseApp
 import com.goosessh.app.data.AppRepository
+import com.goosessh.app.data.BiometricAuth
+import com.goosessh.app.data.BiometricPromptResult
 import com.goosessh.app.data.BiometricUnlockDuration
+import com.goosessh.app.data.ConnectionProfile
 import com.goosessh.app.data.Secret
 import com.goosessh.app.data.SessionSpec
 import com.goosessh.app.shortcuts.LauncherShortcuts
@@ -67,6 +73,8 @@ fun AppRoot(
     var pendingUnlockFromShortcut by remember { mutableStateOf(false) }
     var pendingUnlockBusy by remember { mutableStateOf(false) }
     var pendingUnlockError by remember { mutableStateOf<String?>(null) }
+    var biometricGateBusy by remember { mutableStateOf(false) }
+    var biometricUnavailableConnection by remember { mutableStateOf<ConnectionProfile?>(null) }
 
     fun push(screen: Screen) {
         backStack.add(screen)
@@ -91,7 +99,31 @@ fun AppRoot(
         }
     }
 
-    fun requestOpenConnection(connectionId: String, launchedFromShortcut: Boolean = false) {
+    fun authenticateConnectionGate(connection: ConnectionProfile, onSuccess: () -> Unit) {
+        if (biometricGateBusy) return
+        val hostActivity = fragmentActivity
+        if (hostActivity == null || !BiometricAuth.isAvailable(hostActivity)) {
+            biometricUnavailableConnection = connection
+            return
+        }
+        biometricGateBusy = true
+        scope.launch {
+            val result = BiometricAuth.authenticate(
+                activity = hostActivity,
+                title = "Unlock ${connection.displayName()}",
+                subtitle = "Confirm biometrics to connect to ${connection.host}",
+            )
+            biometricGateBusy = false
+            when (result) {
+                BiometricPromptResult.Success -> onSuccess()
+                BiometricPromptResult.Cancelled -> Unit
+                is BiometricPromptResult.Failed ->
+                    Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun proceedToOpenConnection(connectionId: String, launchedFromShortcut: Boolean) {
         val state = repository.state.value
         val connection = state.connections.firstOrNull { it.id == connectionId } ?: run {
             Toast.makeText(context, "Connection not found", Toast.LENGTH_SHORT).show()
@@ -117,14 +149,54 @@ fun AppRoot(
         }
     }
 
+    fun requestOpenConnection(connectionId: String, launchedFromShortcut: Boolean = false) {
+        val connection = repository.state.value.connections.firstOrNull { it.id == connectionId } ?: run {
+            Toast.makeText(context, "Connection not found", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (connection.host.isBlank()) {
+            if (!launchedFromShortcut) push(Screen.ConnectionEditor(connection.id))
+            return
+        }
+        if (connection.requireBiometricUnlock) {
+            authenticateConnectionGate(connection) {
+                proceedToOpenConnection(connectionId, launchedFromShortcut)
+            }
+        } else {
+            proceedToOpenConnection(connectionId, launchedFromShortcut)
+        }
+    }
+
+    fun openActiveSession(spec: SessionSpec) {
+        val connection = spec.connectionId?.let { id ->
+            repository.state.value.connections.firstOrNull { it.id == id }
+        }
+        if (connection?.requireBiometricUnlock == true) {
+            authenticateConnectionGate(connection) { push(Screen.Terminal(spec)) }
+        } else {
+            push(Screen.Terminal(spec))
+        }
+    }
+
     LaunchedEffect(pendingSessionKey) {
         val key = pendingSessionKey ?: return@LaunchedEffect
         val session = app.sessions.getActive(key)
         if (session != null) {
-            while (backStack.lastOrNull() is Screen.Terminal) {
-                backStack.removeAt(backStack.lastIndex)
+            val spec = session.spec
+            val openSession = {
+                while (backStack.lastOrNull() is Screen.Terminal) {
+                    backStack.removeAt(backStack.lastIndex)
+                }
+                push(Screen.Terminal(spec))
             }
-            push(Screen.Terminal(session.spec))
+            val connection = spec.connectionId?.let { id ->
+                repository.state.value.connections.firstOrNull { it.id == id }
+            }
+            if (connection?.requireBiometricUnlock == true) {
+                authenticateConnectionGate(connection) { openSession() }
+            } else {
+                openSession()
+            }
         }
         onPendingSessionHandled()
     }
@@ -191,6 +263,7 @@ fun AppRoot(
             repository = repository,
             onOpenConnections = { push(Screen.AddressBook(initialTab = 1)) },
             onOpenTerminal = { spec -> push(Screen.Terminal(spec)) },
+            onOpenActiveSession = { spec -> openActiveSession(spec) },
             onOpenConnection = { id -> requestOpenConnection(id) },
             onOpenSnippets = { push(Screen.Snippets) },
             onOpenPortForwards = { push(Screen.AddressBook(initialTab = 0)) },
@@ -271,6 +344,31 @@ fun AppRoot(
                         backStack.add(Screen.AddressBook(initialTab = 1))
                     }
                 }
+            },
+        )
+    }
+
+    val unavailableConnection = biometricUnavailableConnection
+    if (unavailableConnection != null) {
+        AlertDialog(
+            onDismissRequest = { biometricUnavailableConnection = null },
+            title = { Text("Biometric unlock unavailable") },
+            text = {
+                Text(
+                    "${unavailableConnection.displayName()} is set to require biometric unlock. " +
+                        "Set up a fingerprint or face unlock in Android settings first.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        biometricUnavailableConnection = null
+                        runCatching { context.startActivity(BiometricAuth.enrollmentIntent()) }
+                    },
+                ) { Text("Open settings") }
+            },
+            dismissButton = {
+                TextButton(onClick = { biometricUnavailableConnection = null }) { Text("Cancel") }
             },
         )
     }

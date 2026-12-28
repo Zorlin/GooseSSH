@@ -344,6 +344,51 @@ class AppRepositoryPersistenceTest {
     }
 
     @Test
+    fun perConnectionBiometricUnlockRoundTripsInStateAndBackup() {
+        val file = File(tempFolder.root, "state.json")
+        val scope1 = newScope()
+        val backup: String
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope1)
+            repo.saveConnection(
+                ConnectionProfile(
+                    id = "prod",
+                    host = "prod.example.com",
+                    requireBiometricUnlock = true,
+                ),
+            )
+            repo.saveConnection(ConnectionProfile(id = "lab", host = "lab.lan"))
+            runBlocking { repo.awaitPersistence() }
+            val connections = JSONObject(file.readText()).getJSONArray("connections")
+            assertEquals(true, connections.getJSONObject(0).getBoolean("requireBiometricUnlock"))
+            assertEquals(false, connections.getJSONObject(1).getBoolean("requireBiometricUnlock"))
+            backup = repo.createEncryptedBackup("backup-pass", emptyMap())
+        } finally {
+            scope1.cancel()
+        }
+
+        val scope2 = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope2)
+            assertTrue(repo.state.value.connections.single { it.id == "prod" }.requireBiometricUnlock)
+            assertFalse(repo.state.value.connections.single { it.id == "lab" }.requireBiometricUnlock)
+        } finally {
+            scope2.cancel()
+        }
+
+        val restoredFile = File(tempFolder.root, "restored.json")
+        val scope3 = newScope()
+        try {
+            val repo = newRepository(restoredFile, FakeSecretCodec(), scope3)
+            repo.restoreEncryptedBackup("backup-pass", backup)
+            assertTrue(repo.state.value.connections.single { it.id == "prod" }.requireBiometricUnlock)
+            assertFalse(repo.state.value.connections.single { it.id == "lab" }.requireBiometricUnlock)
+        } finally {
+            scope3.cancel()
+        }
+    }
+
+    @Test
     fun customIconMetadataRoundTrips() {
         val file = File(tempFolder.root, "state.json")
         val scope1 = newScope()

@@ -35,6 +35,9 @@ this document tracks what remains for full parity.
 - Legacy JuiceSSH database/CloudSync import intentionally dropped — the old cloud is dead.
 - [x] **App security lock**: biometric-only unlock via strong biometrics, auto-lock timeout,
       hide terminal content in recents (`FLAG_SECURE` option); no in-app PIN.
+- [x] **Per-connection biometric unlock**: require a fresh fingerprint/face check when opening
+      selected hosts (for example production) while other connections open normally; persisted
+      in local state and encrypted backups, with a lock indicator on connection cards.
 - [ ] **Port-forward UX**: bind/start failure notices and open-in-browser done; per-session
       live status, start/stop while connected, device proxy helper still open.
 - [x] **Terminal mouse input**: alternate-screen clicks, horizontal drags, velocity-sensitive
