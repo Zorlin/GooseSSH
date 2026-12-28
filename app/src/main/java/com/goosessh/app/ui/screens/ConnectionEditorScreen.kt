@@ -1,5 +1,6 @@
 package com.goosessh.app.ui.screens
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -41,6 +42,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.goosessh.app.data.AppRepository
 import com.goosessh.app.data.BiometricAuth
+import com.goosessh.app.data.BiometricPromptResult
 import com.goosessh.app.data.ConnectionProfile
 import com.goosessh.app.ui.components.ConnectionIconBadge
 import com.goosessh.app.ui.components.ConnectionIconCatalog
@@ -84,6 +86,8 @@ fun ConnectionEditorScreen(
     var requireBiometricUnlock by remember(connectionId) {
         mutableStateOf(existing?.requireBiometricUnlock ?: false)
     }
+    var hostLockAuthGranted by remember(connectionId) { mutableStateOf(false) }
+    var securityPromptBusy by remember(connectionId) { mutableStateOf(false) }
     var iconKind by remember(connectionId) { mutableStateOf(existing?.iconKind ?: "default") }
     var iconValue by remember(connectionId) { mutableStateOf(existing?.iconValue.orEmpty()) }
     var iconColorArgb by remember(connectionId) { mutableStateOf(existing?.iconColorArgb) }
@@ -116,7 +120,36 @@ fun ConnectionEditorScreen(
         }
     }
 
+    fun authenticateHostLockChange(title: String, subtitle: String, action: () -> Unit) {
+        if (securityPromptBusy) return
+        val activity = fragmentActivity
+        if (!biometricAvailable || activity == null) {
+            Toast.makeText(
+                context,
+                "Biometric unlock is unavailable. Set up a fingerprint or face in Android settings first.",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        securityPromptBusy = true
+        scope.launch {
+            val result = BiometricAuth.authenticate(
+                activity = activity,
+                title = title,
+                subtitle = subtitle,
+            )
+            securityPromptBusy = false
+            when (result) {
+                BiometricPromptResult.Success -> action()
+                BiometricPromptResult.Cancelled -> Unit
+                is BiometricPromptResult.Failed ->
+                    Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     fun save() {
+        if (securityPromptBusy) return
         val cleanHost = host.trim()
         val cleanPort = port.toIntOrNull()
         val cleanNickname = nickname.trim()
@@ -146,8 +179,19 @@ fun ConnectionEditorScreen(
                     iconValue = iconValue,
                     iconColorArgb = iconColorArgb,
                 )
-                repository.saveConnection(profile)
-                onBack()
+                val protectedEdit = existing?.requireBiometricUnlock == true && profile != existing
+                if (protectedEdit && !hostLockAuthGranted) {
+                    authenticateHostLockChange(
+                        title = "Edit protected host",
+                        subtitle = "Confirm biometrics to change ${existing.displayName()}",
+                    ) {
+                        repository.saveConnection(profile)
+                        onBack()
+                    }
+                } else {
+                    repository.saveConnection(profile)
+                    onBack()
+                }
             }
         }
     }
@@ -158,7 +202,7 @@ fun ConnectionEditorScreen(
                 title = if (existing == null) "New connection" else "Edit connection",
                 onBack = onBack,
                 actions = {
-                    TextButton(onClick = { save() }) { Text("Save") }
+                    TextButton(onClick = { save() }, enabled = !securityPromptBusy) { Text("Save") }
                 },
             )
         },
@@ -333,16 +377,30 @@ fun ConnectionEditorScreen(
             SectionTitle("Security")
             SettingToggleRow(
                 title = "Require biometric unlock",
-                subtitle = if (biometricAvailable || requireBiometricUnlock) {
+                subtitle = if (biometricAvailable) {
                     "Ask for fingerprint or face before opening a session to this host"
                 } else {
                     "Set up a fingerprint or face unlock in Android settings first"
                 },
                 checked = requireBiometricUnlock,
-                enabled = biometricAvailable || requireBiometricUnlock,
-                onCheckedChange = { requireBiometricUnlock = it },
+                enabled = biometricAvailable && !securityPromptBusy,
+                onCheckedChange = { enable ->
+                    if (enable) {
+                        requireBiometricUnlock = true
+                    } else if (existing?.requireBiometricUnlock == true && !hostLockAuthGranted) {
+                        authenticateHostLockChange(
+                            title = "Turn off host lock",
+                            subtitle = "Confirm biometrics to remove the unlock requirement for ${existing.displayName()}",
+                        ) {
+                            requireBiometricUnlock = false
+                            hostLockAuthGranted = true
+                        }
+                    } else {
+                        requireBiometricUnlock = false
+                    }
+                },
             )
-            if (!biometricAvailable && !requireBiometricUnlock) {
+            if (!biometricAvailable) {
                 OutlinedButton(
                     onClick = {
                         runCatching { context.startActivity(BiometricAuth.enrollmentIntent()) }
