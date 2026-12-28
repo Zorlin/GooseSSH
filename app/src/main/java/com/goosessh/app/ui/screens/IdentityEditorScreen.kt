@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -73,6 +75,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun IdentityEditorScreen(
     repository: AppRepository,
@@ -116,6 +119,8 @@ fun IdentityEditorScreen(
     val existingBiometricLocked = existing?.privateKey is Secret.BiometricLocked
     var exportAction by remember { mutableStateOf<String?>(null) }
     var showLockKeyDialog by remember { mutableStateOf(false) }
+    var showPasteKeyDialog by remember { mutableStateOf(false) }
+    var pastedKeyText by remember { mutableStateOf("") }
     var lockingKey by remember { mutableStateOf(false) }
     val keyFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -299,38 +304,6 @@ fun IdentityEditorScreen(
             }
 
             SectionTitle("Private key")
-            OutlinedTextField(
-                value = privateKey,
-                onValueChange = { value ->
-                    privateKey = value
-                    if (value.isNotBlank()) {
-                        lockedPrivateKey = null
-                        deviceBoundKey = null
-                    }
-                },
-                label = {
-                    Text(
-                        when {
-                            deviceBoundKey != null -> "Private key (device-bound)"
-                            lockedPrivateKey != null -> "Private key (biometric-protected)"
-                            else -> "PEM / OpenSSH private key"
-                        },
-                    )
-                },
-                placeholder = when {
-                    deviceBoundKey != null -> {
-                        { Text("Device-bound — paste, import or generate to replace") }
-                    }
-                    lockedPrivateKey != null -> {
-                        { Text("Protected — paste, import or generate to replace") }
-                    }
-                    else -> null
-                },
-                minLines = 4,
-                maxLines = 10,
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                modifier = Modifier.fillMaxWidth(),
-            )
             if (deviceBoundKey != null) {
                 Text(
                     text = "Device-bound key: SSH signing happens inside this device's secure hardware (Android Keystore, StrongBox where available). It cannot be copied, exported, or included in backups.",
@@ -405,6 +378,12 @@ fun IdentityEditorScreen(
                         )
                     }
                 }
+            } else {
+                Text(
+                    text = "No private key set. Paste or import an existing key, or generate a new one below.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             SecretTextField(
                 value = passphrase,
@@ -512,15 +491,24 @@ fun IdentityEditorScreen(
                     algorithm.label to { keyAlgorithm = algorithm }
                 },
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
                     enabled = !generating && !lockingKey,
                     onClick = { keyFilePicker.launch(arrayOf("*/*")) },
                 ) {
-                    Text("Import key file")
+                    Text("Import file")
+                }
+                OutlinedButton(
+                    enabled = !generating && !lockingKey,
+                    onClick = {
+                        pastedKeyText = ""
+                        showPasteKeyDialog = true
+                    },
+                ) {
+                    Text("Paste key")
                 }
                 OutlinedButton(
                     enabled = !generating && !lockingKey,
@@ -662,6 +650,59 @@ fun IdentityEditorScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showLockKeyDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showPasteKeyDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showPasteKeyDialog = false
+                pastedKeyText = ""
+            },
+            title = { Text("Paste private key") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Paste an existing PEM or OpenSSH private key. It will be stored according to the selected Key protection when you save.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = pastedKeyText,
+                        onValueChange = { pastedKeyText = it },
+                        label = { Text("PEM / OpenSSH private key") },
+                        minLines = 4,
+                        maxLines = 10,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val text = pastedKeyText.trim()
+                        if (text.isNotEmpty()) {
+                            privateKey = text
+                            lockedPrivateKey = null
+                            deviceBoundKey = null
+                            error = null
+                        } else {
+                            error = "Pasted key is empty"
+                        }
+                        showPasteKeyDialog = false
+                        pastedKeyText = ""
+                    },
+                ) { Text("Use key") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showPasteKeyDialog = false
+                        pastedKeyText = ""
+                    },
+                ) { Text("Cancel") }
             },
         )
     }
