@@ -3,15 +3,23 @@ package com.goosessh.app.ui
 import android.app.Activity
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.goosessh.app.GooseApp
 import com.goosessh.app.data.AppRepository
+import com.goosessh.app.data.BiometricUnlockDuration
+import com.goosessh.app.data.Secret
 import com.goosessh.app.data.SessionSpec
 import com.goosessh.app.shortcuts.LauncherShortcuts
+import com.goosessh.app.ui.components.BiometricUnlockDialog
 import com.goosessh.app.ui.screens.AddressBookScreen
 import com.goosessh.app.ui.screens.ConnectionEditorScreen
 import com.goosessh.app.ui.screens.HomeScreen
@@ -23,6 +31,7 @@ import com.goosessh.app.ui.screens.SnippetEditorScreen
 import com.goosessh.app.ui.screens.SnippetsScreen
 import com.goosessh.app.ui.screens.TerminalScreen
 import com.goosessh.app.ssh.SessionStatus
+import kotlinx.coroutines.launch
 
 private sealed interface Screen {
     data object Home : Screen
@@ -50,8 +59,14 @@ fun AppRoot(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val fragmentActivity = context as? FragmentActivity
     val app = context.applicationContext as GooseApp
     val backStack = remember { mutableStateListOf<Screen>(Screen.Home) }
+    val scope = rememberCoroutineScope()
+    var pendingUnlockConnectionId by remember { mutableStateOf<String?>(null) }
+    var pendingUnlockFromShortcut by remember { mutableStateOf(false) }
+    var pendingUnlockBusy by remember { mutableStateOf(false) }
+    var pendingUnlockError by remember { mutableStateOf<String?>(null) }
 
     fun push(screen: Screen) {
         backStack.add(screen)
@@ -59,6 +74,47 @@ fun AppRoot(
 
     fun pop() {
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+    }
+
+    fun launchTerminal(connectionId: String, launchedFromShortcut: Boolean, unlockedPrivateKey: String?) {
+        val spec = repository.sessionSpecFor(connectionId, unlockedPrivateKey) ?: run {
+            Toast.makeText(context, "Connection not found", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (launchedFromShortcut) {
+            while (backStack.lastOrNull() is Screen.Terminal) {
+                backStack.removeAt(backStack.lastIndex)
+            }
+            push(Screen.Terminal(spec, launchedFromShortcut = true))
+        } else {
+            push(Screen.Terminal(spec))
+        }
+    }
+
+    fun requestOpenConnection(connectionId: String, launchedFromShortcut: Boolean = false) {
+        val state = repository.state.value
+        val connection = state.connections.firstOrNull { it.id == connectionId } ?: run {
+            Toast.makeText(context, "Connection not found", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (connection.host.isBlank()) {
+            if (!launchedFromShortcut) push(Screen.ConnectionEditor(connection.id))
+            return
+        }
+        val identity = state.identities.firstOrNull { it.id == connection.identityId }
+        val lockedKey = identity?.privateKey as? Secret.BiometricLocked
+        if (identity != null && lockedKey != null) {
+            val cached = app.biometricUnlockCache.get(identity.id)
+            if (cached == null) {
+                pendingUnlockConnectionId = connectionId
+                pendingUnlockFromShortcut = launchedFromShortcut
+                pendingUnlockError = null
+                return
+            }
+            launchTerminal(connectionId, launchedFromShortcut, cached)
+        } else {
+            launchTerminal(connectionId, launchedFromShortcut, null)
+        }
     }
 
     LaunchedEffect(pendingSessionKey) {
@@ -84,18 +140,7 @@ fun AppRoot(
                         push(Screen.AddressBook(initialTab = 1))
                     }
                     connection.host.isBlank() -> push(Screen.ConnectionEditor(connection.id))
-                    else -> {
-                        val spec = repository.sessionSpecFor(connection.id)
-                        if (spec == null) {
-                            Toast.makeText(context, "Connection not found", Toast.LENGTH_SHORT).show()
-                            push(Screen.AddressBook(initialTab = 1))
-                        } else {
-                            while (backStack.lastOrNull() is Screen.Terminal) {
-                                backStack.removeAt(backStack.lastIndex)
-                            }
-                            push(Screen.Terminal(spec, launchedFromShortcut = true))
-                        }
-                    }
+                    else -> requestOpenConnection(connection.id, launchedFromShortcut = true)
                 }
             }
 
@@ -126,20 +171,11 @@ fun AppRoot(
                             push(Screen.ConnectionEditor(connection.id))
                         }
                         else -> {
-                            val spec = repository.sessionSpecFor(connection.id)
-                            if (spec == null) {
-                                Toast.makeText(context, "Connection not found", Toast.LENGTH_SHORT).show()
-                                push(Screen.AddressBook(initialTab = 0))
-                            } else {
-                                val active = app.sessions.getActive(connection.id)
-                                if (active != null && active.status.value is SessionStatus.Connected) {
-                                    active.startPortForwardNow(forward)
-                                }
-                                while (backStack.lastOrNull() is Screen.Terminal) {
-                                    backStack.removeAt(backStack.lastIndex)
-                                }
-                                push(Screen.Terminal(spec, launchedFromShortcut = true))
+                            val active = app.sessions.getActive(connection.id)
+                            if (active != null && active.status.value is SessionStatus.Connected) {
+                                active.startPortForwardNow(forward)
                             }
+                            requestOpenConnection(connection.id, launchedFromShortcut = true)
                         }
                     }
                 }
@@ -155,6 +191,7 @@ fun AppRoot(
             repository = repository,
             onOpenConnections = { push(Screen.AddressBook(initialTab = 1)) },
             onOpenTerminal = { spec -> push(Screen.Terminal(spec)) },
+            onOpenConnection = { id -> requestOpenConnection(id) },
             onOpenSnippets = { push(Screen.Snippets) },
             onOpenPortForwards = { push(Screen.AddressBook(initialTab = 0)) },
             onOpenSettings = { push(Screen.Settings) },
@@ -165,11 +202,7 @@ fun AppRoot(
             repository = repository,
             initialTab = screen.initialTab,
             onBack = { pop() },
-            onOpenTerminal = { connectionId ->
-                repository.sessionSpecFor(connectionId)?.let { spec ->
-                    push(Screen.Terminal(spec))
-                }
-            },
+            onOpenTerminal = { connectionId -> requestOpenConnection(connectionId) },
             onEditConnection = { id -> push(Screen.ConnectionEditor(id)) },
             onEditIdentity = { id -> push(Screen.IdentityEditor(id)) },
             onEditPortForward = { id -> push(Screen.PortForwardEditor(id)) },
@@ -241,4 +274,52 @@ fun AppRoot(
             },
         )
     }
+
+    val unlockConnectionId = pendingUnlockConnectionId
+    if (unlockConnectionId != null) {
+        val state = repository.state.value
+        val identityId = state.connections.firstOrNull { it.id == unlockConnectionId }?.identityId
+        val identity = state.identities.firstOrNull { it.id == identityId }
+        if (identity != null) {
+            BiometricUnlockDialog(
+                identityName = identity.displayName(),
+                busy = pendingUnlockBusy,
+                error = pendingUnlockError,
+                onDismiss = {
+                    if (!pendingUnlockBusy) {
+                        pendingUnlockConnectionId = null
+                        pendingUnlockError = null
+                    }
+                },
+                onUnlock = { duration ->
+                    val locked = identity.privateKey as? Secret.BiometricLocked
+                    val hostActivity = fragmentActivity
+                    if (locked == null || hostActivity == null) {
+                        pendingUnlockError = "Biometric unlock is unavailable in this context"
+                    } else {
+                        pendingUnlockBusy = true
+                        pendingUnlockError = null
+                        scope.launch {
+                            val result = app.biometricCipher.decrypt(hostActivity, locked.ciphertext)
+                            result.onSuccess { plaintext ->
+                                app.biometricUnlockCache.put(identity.id, plaintext, duration)
+                                val connectionId = pendingUnlockConnectionId
+                                val fromShortcut = pendingUnlockFromShortcut
+                                pendingUnlockBusy = false
+                                pendingUnlockConnectionId = null
+                                pendingUnlockError = null
+                                if (connectionId != null) {
+                                    launchTerminal(connectionId, fromShortcut, plaintext)
+                                }
+                            }.onFailure { failure ->
+                                pendingUnlockBusy = false
+                                pendingUnlockError = failure.message ?: "Biometric unlock failed"
+                            }
+                        }
+                    }
+                },
+            )
+        }
+    }
+
 }

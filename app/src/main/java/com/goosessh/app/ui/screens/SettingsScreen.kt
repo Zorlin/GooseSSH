@@ -1,5 +1,9 @@
 package com.goosessh.app.ui.screens
 
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,14 +32,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.goosessh.app.GooseApp
 import com.goosessh.app.data.AppRepository
+import com.goosessh.app.data.BiometricUnlockDuration
+import com.goosessh.app.data.Secret
+import com.goosessh.app.ui.components.BackupPassphraseDialog
 import com.goosessh.app.ui.components.ConfirmDialog
 import com.goosessh.app.ui.components.DropdownSelector
 import com.goosessh.app.ui.components.GooseTopBar
@@ -43,6 +54,12 @@ import com.goosessh.app.ui.components.SectionTitle
 import com.goosessh.app.ui.terminal.terminalFontById
 import com.goosessh.app.ui.terminal.terminalFontOptions
 import com.goosessh.app.ui.terminal.terminalPalettes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -53,7 +70,125 @@ fun SettingsScreen(
 ) {
     val state by repository.state.collectAsStateWithLifecycle()
     val settings = state.settings
+    val context = LocalContext.current
+    val app = context.applicationContext as GooseApp
+    val fragmentActivity = context as? FragmentActivity
+    val scope = rememberCoroutineScope()
     var confirmClearHosts by remember { mutableStateOf(false) }
+    var showExportPassphrase by remember { mutableStateOf(false) }
+    var showImportPassphrase by remember { mutableStateOf(false) }
+    var backupBusy by remember { mutableStateOf(false) }
+    var backupError by remember { mutableStateOf<String?>(null) }
+    var pendingBackupJson by remember { mutableStateOf<String?>(null) }
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val json = pendingBackupJson
+        pendingBackupJson = null
+        if (uri != null && json != null) {
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(json) }
+                            ?: error("Could not open output stream")
+                    }
+                }.onSuccess {
+                    Toast.makeText(context, "Encrypted backup exported", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    backupError = "Export failed: ${it.message ?: "unknown error"}"
+                    Toast.makeText(context, backupError, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val openBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            pendingImportUri = uri
+            backupError = null
+            showImportPassphrase = true
+        }
+    }
+
+    fun exportBackup(passphrase: String) {
+        showExportPassphrase = false
+        backupError = null
+        backupBusy = true
+        scope.launch {
+            val result = runCatching {
+                val lockedIdentities = repository.state.value.identities
+                    .filter { it.privateKey is Secret.BiometricLocked }
+                val unlockedKeys = mutableMapOf<String, String>()
+                if (lockedIdentities.isNotEmpty()) {
+                    val hostActivity = fragmentActivity
+                        ?: error("Biometric unlock is unavailable in this context")
+                    for (identity in lockedIdentities) {
+                        val cached = app.biometricUnlockCache.get(identity.id)
+                        if (cached != null) {
+                            unlockedKeys[identity.id] = cached
+                            continue
+                        }
+                        val ciphertext = (identity.privateKey as Secret.BiometricLocked).ciphertext
+                        val plaintext = app.biometricCipher.decrypt(hostActivity, ciphertext).getOrThrow()
+                        unlockedKeys[identity.id] = plaintext
+                        app.biometricUnlockCache.put(
+                            identity.id,
+                            plaintext,
+                            BiometricUnlockDuration.FIFTEEN_MINUTES,
+                        )
+                    }
+                }
+                withContext(Dispatchers.Default) {
+                    repository.createEncryptedBackup(passphrase, unlockedKeys)
+                }
+            }
+            backupBusy = false
+            result.onSuccess { json ->
+                pendingBackupJson = json
+                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                createBackupLauncher.launch("goosessh-backup-$stamp.json")
+            }.onFailure {
+                backupError = "Export failed: ${it.message ?: "unknown error"}"
+                Toast.makeText(context, backupError, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun importBackup(passphrase: String) {
+        val uri = pendingImportUri
+        if (uri == null) {
+            showImportPassphrase = false
+            backupError = "No backup file selected"
+            return
+        }
+        showImportPassphrase = false
+        backupError = null
+        backupBusy = true
+        scope.launch {
+            val result = runCatching {
+                val text = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: error("Could not open backup file")
+                }
+                withContext(Dispatchers.Default) {
+                    repository.restoreEncryptedBackup(passphrase, text)
+                }
+            }
+            backupBusy = false
+            pendingImportUri = null
+            result.onSuccess {
+                app.biometricUnlockCache.clear()
+                Toast.makeText(context, "Encrypted backup imported", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                backupError = "Import failed: ${it.message ?: "unknown error"}"
+                Toast.makeText(context, backupError, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     Scaffold(
         topBar = { GooseTopBar(title = "Settings", onBack = onBack) },
@@ -197,6 +332,60 @@ fun SettingsScreen(
                 }
             }
 
+            SectionTitle("Backup")
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Encrypted backup", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Export a passphrase-encrypted copy of connections, identities, snippets, known hosts, port forwards and settings. Biometric-locked keys require unlocking to export. Import replaces all current GooseSSH data.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                backupError = null
+                                showExportPassphrase = true
+                            },
+                            enabled = !backupBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Export")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                backupError = null
+                                openBackupLauncher.launch(
+                                    arrayOf("application/json", "text/plain", "application/octet-stream", "*/*"),
+                                )
+                            },
+                            enabled = !backupBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Import")
+                        }
+                    }
+                    backupError?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+
             SectionTitle("Security")
             Card(
                 shape = RoundedCornerShape(24.dp),
@@ -270,6 +459,37 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showExportPassphrase) {
+        BackupPassphraseDialog(
+            title = "Export encrypted backup",
+            message = "Choose a passphrase to encrypt this backup. You will need it to restore it on any device.",
+            confirmLabel = "Export",
+            requireConfirm = true,
+            busy = backupBusy,
+            error = null,
+            onDismiss = { if (!backupBusy) showExportPassphrase = false },
+            onConfirm = { passphrase -> exportBackup(passphrase) },
+        )
+    }
+
+    if (showImportPassphrase) {
+        BackupPassphraseDialog(
+            title = "Import encrypted backup",
+            message = "Enter the backup passphrase. Importing replaces all current GooseSSH connections, identities, snippets, known hosts, port forwards and settings.",
+            confirmLabel = "Import",
+            requireConfirm = false,
+            busy = backupBusy,
+            error = backupError,
+            onDismiss = {
+                if (!backupBusy) {
+                    showImportPassphrase = false
+                    pendingImportUri = null
+                }
+            },
+            onConfirm = { passphrase -> importBackup(passphrase) },
+        )
     }
 
     if (confirmClearHosts) {

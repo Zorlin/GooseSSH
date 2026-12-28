@@ -26,9 +26,19 @@ class SecretTest {
     fun plaintextAndConfiguredHelpers() {
         assertEquals("", Secret.Absent.plaintext)
         assertEquals("", Secret.Unreadable("ct").plaintext)
+        assertEquals("", Secret.BiometricLocked("bio1:ct").plaintext)
         assertEquals("value", Secret.Available("value").plaintext)
         assertEquals(true, Secret.Available("value").isConfigured)
         assertEquals(false, Secret.Available("").isConfigured)
+        assertEquals(true, Secret.BiometricLocked("bio1:ct").isConfigured)
         assertEquals(true, Secret.Unreadable("ct").isUnreadable)
+        assertEquals(true, Secret.BiometricLocked("bio1:ct").isBiometricLocked)
+    }
+
+    @Test
+    fun mergePreservesBiometricLockedWhenBlank() {
+        val locked = Secret.BiometricLocked("bio1:iv:ct")
+        assertEquals(locked, mergeEditedSecret(locked, ""))
+        assertEquals(Secret.Available("replacement"), mergeEditedSecret(locked, "replacement"))
     }
 }

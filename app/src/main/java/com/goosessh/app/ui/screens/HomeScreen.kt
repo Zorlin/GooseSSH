@@ -70,6 +70,7 @@ fun HomeScreen(
     repository: AppRepository,
     onOpenConnections: () -> Unit,
     onOpenTerminal: (SessionSpec) -> Unit,
+    onOpenConnection: (String) -> Unit,
     onOpenSnippets: () -> Unit,
     onOpenPortForwards: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -182,9 +183,7 @@ fun HomeScreen(
                         connection = connection,
                         identityLabel = connection.identityId?.let { identityNames[it] },
                         groupLabels = connection.groupIds.mapNotNull { groupNames[it] },
-                        onClick = {
-                            repository.sessionSpecFor(connection.id)?.let(onOpenTerminal)
-                        },
+                        onClick = { onOpenConnection(connection.id) },
                         onEdit = { onEditConnection(connection.id) },
                         onDuplicate = { repository.duplicateConnection(connection) },
                         onShortcut = {

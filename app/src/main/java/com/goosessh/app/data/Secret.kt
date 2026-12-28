@@ -12,16 +12,20 @@ sealed interface Secret {
     data object Absent : Secret
     data class Available(val value: String) : Secret
     data class Unreadable(val ciphertext: String) : Secret
+    data class BiometricLocked(val ciphertext: String) : Secret
 }
 
 val Secret.plaintext: String
     get() = (this as? Secret.Available)?.value.orEmpty()
 
 val Secret.isConfigured: Boolean
-    get() = this is Secret.Available && value.isNotEmpty()
+    get() = (this is Secret.Available && value.isNotEmpty()) || this is Secret.BiometricLocked
 
 val Secret.isUnreadable: Boolean
     get() = this is Secret.Unreadable
+
+val Secret.isBiometricLocked: Boolean
+    get() = this is Secret.BiometricLocked
 
 /**
  * Resolves an edited form field back into a secret. An unreadable stored value
@@ -30,5 +34,6 @@ val Secret.isUnreadable: Boolean
 fun mergeEditedSecret(original: Secret, input: String): Secret = when {
     input.isNotEmpty() -> Secret.Available(input)
     original is Secret.Unreadable -> original
+    original is Secret.BiometricLocked -> original
     else -> Secret.Absent
 }

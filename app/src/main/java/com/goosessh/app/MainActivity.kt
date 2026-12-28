@@ -3,9 +3,9 @@ package com.goosessh.app
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.goosessh.app.sessions.SessionService
@@ -14,7 +14,7 @@ import com.goosessh.app.ui.AppRoot
 import com.goosessh.app.ui.theme.GooseTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val pendingSessionKey = MutableStateFlow<String?>(null)
     private val pendingShortcut = MutableStateFlow<LauncherShortcuts.Target?>(null)
 
