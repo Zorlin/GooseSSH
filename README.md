@@ -96,6 +96,14 @@ git clone https://github.com/Zorlin/GooseSSH.git
 cd GooseSSH
 ```
 
+## AI usage
+
+This project was developed with the assistance of an AI coding agent running in the
+**OpenCode** harness, using **DeepSeek V4.1 Flash 1214** (`opencode-go` /
+`deepseek-v4.1-flash`). The agent assisted with reverse-engineering/UX audits,
+implementation, emulator and device verification, and documentation; the human
+maintainer set the requirements and reviewed and approved the work.
+
 ## Licences
 
 GooseSSH is licensed under the Apache License, Version 2.0. See [`LICENSE`](LICENSE).
