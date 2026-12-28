@@ -15,6 +15,7 @@ import com.goosessh.app.plugins.PluginStorage
 import com.goosessh.app.plugins.PluginTerminalAction
 import com.goosessh.app.plugins.SessionLifecycleListener
 import com.goosessh.app.plugins.TerminalInputObserver
+import com.goosessh.app.plugins.TerminalOutputObserver
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +36,7 @@ class HistoryPlugin(
         capabilities = setOf(
             PluginCapability.PLUGIN_STORAGE,
             PluginCapability.TERMINAL_INPUT_OBSERVE,
+            PluginCapability.TERMINAL_OUTPUT_OBSERVE,
             PluginCapability.SESSION_LIFECYCLE,
             PluginCapability.UI_TERMINAL_ACTION,
             PluginCapability.UI_SETTINGS_SECTION,
@@ -79,6 +81,13 @@ class HistoryPlugin(
             override fun onTerminalInput(session: PluginSessionInfo, bytes: ByteArray) {
                 rememberSession(session)
                 capture.onInput(session, bytes)
+                bumpRevision()
+            }
+        })
+        context.observeTerminalOutput(object : TerminalOutputObserver {
+            override fun onTerminalOutput(session: PluginSessionInfo, bytes: ByteArray) {
+                rememberSession(session)
+                capture.onOutput(session, bytes)
                 bumpRevision()
             }
         })

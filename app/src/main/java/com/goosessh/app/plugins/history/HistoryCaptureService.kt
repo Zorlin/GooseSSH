@@ -3,9 +3,10 @@ package com.goosessh.app.plugins.history
 import com.goosessh.app.plugins.PluginSessionInfo
 
 /**
- * Per-session input-to-history pipeline. Input is observed before authentication
- * is ignored (fail-closed); otherwise raw keystrokes are reconstructed into
- * completed commands, redacted, and persisted with stable per-session ids.
+ * Per-session input/output-to-history pipeline. Capture is fail-closed before
+ * authentication, suppresses recognised interactive secret prompts and echo-off
+ * sessions, reconstructs local line editing, redacts secrets, and persists
+ * completed commands with stable per-session ids.
  */
 class HistoryCaptureService(
     private val repository: HistoryRepository,
@@ -17,6 +18,9 @@ class HistoryCaptureService(
         val editor: HistoryLineEditor = HistoryLineEditor(),
         var sequence: Long = 0L,
         var startedAt: Long? = null,
+        var outputTail: StringBuilder = StringBuilder(),
+        var secretPromptActive: Boolean = false,
+        var echoDisabled: Boolean = false,
     )
 
     private val sessions = mutableMapOf<String, SessionState>()
@@ -31,8 +35,41 @@ class HistoryCaptureService(
         sessions.remove(sessionId)
     }
 
+    fun onOutput(session: PluginSessionInfo, bytes: ByteArray) {
+        val state = sessions[session.sessionId] ?: return
+        state.outputTail.append(String(bytes, Charsets.UTF_8))
+        if (state.outputTail.length > OUTPUT_TAIL_LIMIT) {
+            state.outputTail.delete(0, state.outputTail.length - OUTPUT_TAIL_LIMIT)
+        }
+        if (!state.secretPromptActive && looksLikeSecretPrompt(state.outputTail.toString())) {
+            state.secretPromptActive = true
+            policy.setInteractiveSecretPrompt(session.sessionId, true)
+            state.editor.reset()
+            state.startedAt = null
+        }
+    }
+
     fun onInput(session: PluginSessionInfo, bytes: ByteArray) {
         val state = sessions.getOrPut(session.sessionId) { SessionState(session) }
+        if (state.secretPromptActive) {
+            if (bytes.any { it == 0x0D.toByte() || it == 0x0A.toByte() }) {
+                state.secretPromptActive = false
+                policy.setInteractiveSecretPrompt(session.sessionId, false)
+                state.editor.reset()
+                state.startedAt = null
+            }
+            return
+        }
+        if (state.echoDisabled) {
+            val commands = state.editor.feed(bytes)
+            if (commands.any { isEchoOnCommand(it) }) {
+                state.echoDisabled = false
+                policy.setEchoDisabled(session.sessionId, false)
+                state.editor.reset()
+                state.startedAt = null
+            }
+            return
+        }
         if (!policy.isRecording(session)) {
             state.editor.reset()
             state.startedAt = null
@@ -62,6 +99,19 @@ class HistoryCaptureService(
                 ),
             )
             state.startedAt = null
+            val echoMode = sttyEchoMode(command)
+            if (echoMode == false) {
+                state.echoDisabled = true
+                policy.setEchoDisabled(session.sessionId, true)
+                state.editor.reset()
+                break
+            }
+            if (isReadSecretCommand(command)) {
+                state.secretPromptActive = true
+                policy.setInteractiveSecretPrompt(session.sessionId, true)
+                state.editor.reset()
+                break
+            }
         }
     }
 
@@ -86,11 +136,13 @@ class HistoryCaptureService(
 
     fun setEchoDisabled(sessionId: String, disabled: Boolean) {
         policy.setEchoDisabled(sessionId, disabled)
+        sessions[sessionId]?.echoDisabled = disabled
         if (disabled) resetDraft(sessionId)
     }
 
     fun setInteractiveSecretPrompt(sessionId: String, active: Boolean) {
         policy.setInteractiveSecretPrompt(sessionId, active)
+        sessions[sessionId]?.secretPromptActive = active
         if (active) resetDraft(sessionId)
     }
 
@@ -106,5 +158,38 @@ class HistoryCaptureService(
             it.editor.reset()
             it.startedAt = null
         }
+    }
+
+    private fun looksLikeSecretPrompt(tail: String): Boolean {
+        val cleaned = ANSI_ESCAPE.replace(tail, "")
+        val lastLine = cleaned.substringAfterLast('\n').trim()
+        return SECRET_PROMPT.matches(lastLine)
+    }
+
+    private fun sttyEchoMode(command: String): Boolean? {
+        if (!Regex("\\bstty\\b").containsMatchIn(command)) return null
+        val tokens = command.trim().split(Regex("\\s+"))
+        if ("-echo" in tokens) return false
+        if ("echo" in tokens) return true
+        return null
+    }
+
+    private fun isEchoOnCommand(command: String): Boolean = sttyEchoMode(command) == true
+
+    private fun isReadSecretCommand(command: String): Boolean {
+        val tokens = command.trim().split(Regex("\\s+"))
+        if (tokens.firstOrNull() != "read") return false
+        return tokens.any { token ->
+            token.startsWith("-") && !token.startsWith("--") && token.length > 1 && 's' in token.drop(1)
+        }
+    }
+
+    private companion object {
+        const val OUTPUT_TAIL_LIMIT = 2048
+        val ANSI_ESCAPE = Regex("\\u001B\\[[0-?]*[ -/]*[@-~]")
+        val SECRET_PROMPT = Regex(
+            "(?i)(?:\\[sudo\\]\\s*)?(?:enter\\s+)?(?:password|passphrase|pin|passcode)" +
+                "(?:\\s+for\\s+[^:\\n]+)?\\s*:\\s*$",
+        )
     }
 }

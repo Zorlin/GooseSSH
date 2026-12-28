@@ -65,6 +65,43 @@ class HistoryCaptureServiceTest {
         assertEquals(HistorySource.TERMINAL, record.source)
     }
 
+@Test
+    fun outputRecognisedSecretPromptsAndEchoDisabledCommandsAreFailClosed() {
+        val store = FakeStore()
+        val repo = HistoryRepository(store, FakeCodec())
+        val policy = CapturePolicy()
+        val service = HistoryCaptureService(repo, policy, clock = { 1000L })
+        service.onSessionAuthenticated(session)
+
+        // Prompt detection with ANSI colouring pauses before the secret line is typed.
+        service.onOutput(session, "\u001b[33m[sudo] password for wings: \u001b[0m".toByteArray())
+        assertEquals(setOf(CapturePauseReason.INTERACTIVE_SECRET_PROMPT), policy.status(session).reasons)
+        service.onInput(session, "supersecret\r".toByteArray())
+        assertTrue(repo.all().isEmpty())
+        assertTrue(policy.isRecording(session))
+
+        // Normal command after the prompt is captured again.
+        service.onInput(session, "ls -la\r".toByteArray())
+        assertEquals(listOf("ls -la"), repo.all().map { it.command })
+
+        // Echo-disabled commands pause capture until echo is restored; the secret line is never stored.
+        service.onInput(session, "stty -echo\r".toByteArray())
+        assertEquals(setOf(CapturePauseReason.ECHO_DISABLED), policy.status(session).reasons)
+        service.onInput(session, "typed-without-echo\r".toByteArray())
+        assertFalse(repo.all().any { it.command == "typed-without-echo" })
+        service.onInput(session, "stty echo\r".toByteArray())
+        assertTrue(policy.isRecording(session))
+        service.onInput(session, "pwd\r".toByteArray())
+        assertEquals(listOf("ls -la", "stty -echo", "pwd"), repo.all().map { it.command })
+
+        // read -s consumes the next line as secret input without recording it.
+        service.onInput(session, "read -s -p 'PIN: ' pin\r".toByteArray())
+        service.onInput(session, "1234\r".toByteArray())
+        assertFalse(repo.all().any { it.command == "1234" })
+        service.onInput(session, "whoami\r".toByteArray())
+        assertEquals("whoami", repo.all().last().command)
+    }
+
     @Test
     fun perHostOptOutAndPauseStatesSuppressCaptureAndResetDraft() {
         val store = FakeStore()

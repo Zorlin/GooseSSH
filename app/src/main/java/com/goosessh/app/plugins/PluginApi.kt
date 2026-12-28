@@ -8,6 +8,7 @@ import java.nio.charset.CodingErrorAction
 
 enum class PluginCapability {
     TERMINAL_INPUT_OBSERVE,
+    TERMINAL_OUTPUT_OBSERVE,
     TERMINAL_OSC,
     SESSION_LIFECYCLE,
     UI_TERMINAL_ACTION,
@@ -59,6 +60,10 @@ interface PluginStorage {
 
 interface TerminalInputObserver {
     fun onTerminalInput(session: PluginSessionInfo, bytes: ByteArray)
+}
+
+interface TerminalOutputObserver {
+    fun onTerminalOutput(session: PluginSessionInfo, bytes: ByteArray)
 }
 
 data class OscEvent(
@@ -197,6 +202,11 @@ class PluginContext internal constructor(
     fun observeTerminalInput(observer: TerminalInputObserver) {
         ensureActiveAndCapability(PluginCapability.TERMINAL_INPUT_OBSERVE)
         host.registerInputObserver(pluginId, observer)
+    }
+
+    fun observeTerminalOutput(observer: TerminalOutputObserver) {
+        ensureActiveAndCapability(PluginCapability.TERMINAL_OUTPUT_OBSERVE)
+        host.registerOutputObserver(pluginId, observer)
     }
 
     fun claimOsc(number: Int, interceptor: OscEventInterceptor) {

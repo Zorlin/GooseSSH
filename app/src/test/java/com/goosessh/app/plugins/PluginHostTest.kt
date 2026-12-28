@@ -214,6 +214,11 @@ class PluginHostTest {
                     throw IllegalStateException("input boom")
                 }
             })
+            ctx.observeTerminalOutput(object : TerminalOutputObserver {
+                override fun onTerminalOutput(session: PluginSessionInfo, bytes: ByteArray) {
+                    throw IllegalStateException("output boom")
+                }
+            })
             ctx.claimOsc(7001, object : OscEventInterceptor {
                 override fun onOscEvent(session: PluginSessionInfo, event: OscEvent) {
                     throw IllegalStateException("osc boom")
@@ -234,6 +239,11 @@ class PluginHostTest {
                     called += "input"
                 }
             })
+            ctx.observeTerminalOutput(object : TerminalOutputObserver {
+                override fun onTerminalOutput(session: PluginSessionInfo, bytes: ByteArray) {
+                    called += "output"
+                }
+            })
             ctx.addSessionLifecycleListener(object : SessionLifecycleListener {
                 override fun onSessionAuthenticated(session: PluginSessionInfo) {
                     called += "auth"
@@ -246,6 +256,7 @@ class PluginHostTest {
 
         val s = session()
         host.dispatchTerminalInput(s, "hello".toByteArray())
+        host.dispatchTerminalOutput(s, "prompt".toByteArray())
         assertTrue(host.interceptOsc(s, 7001, "payload".toByteArray()))
         host.dispatchSessionAuthenticated(s)
         val actions = host.uiState.value.terminalActions
@@ -254,8 +265,9 @@ class PluginHostTest {
         host.invokeTerminalAction("com.example.a-broken", "a")
         host.invokeTerminalAction("com.example.b-healthy", "b")
 
-        assertEquals(listOf("input", "auth", "action"), called)
+        assertEquals(listOf("input", "output", "auth", "action"), called)
         assertTrue(logs.any { it.contains("input boom") })
+        assertTrue(logs.any { it.contains("output boom") })
         assertTrue(logs.any { it.contains("osc boom") })
         assertTrue(logs.any { it.contains("auth boom") })
         assertTrue(logs.any { it.contains("action boom") })
@@ -314,6 +326,9 @@ class PluginHostTest {
                 { ctx.observeTerminalInput(object : TerminalInputObserver {
                     override fun onTerminalInput(session: PluginSessionInfo, bytes: ByteArray) = Unit
                 }) },
+                { ctx.observeTerminalOutput(object : TerminalOutputObserver {
+                    override fun onTerminalOutput(session: PluginSessionInfo, bytes: ByteArray) = Unit
+                }) },
                 { ctx.claimOsc(7010, object : OscEventInterceptor {
                     override fun onOscEvent(session: PluginSessionInfo, event: OscEvent) = Unit
                 }) },
@@ -333,7 +348,7 @@ class PluginHostTest {
                 }
             }
         }))
-        assertEquals(9, errors.size)
+        assertEquals(10, errors.size)
         assertTrue(errors.all { it == "denied" })
     }
 

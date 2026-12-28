@@ -753,6 +753,7 @@ class TerminalSession(
                 for (chunk in session.stdout) {
                     if (closed.get()) break
                     recordTranscript(chunk)
+                    pluginHost?.dispatchTerminalOutput(pluginSession, chunk)
                     emulator.writeInput(chunk)
                 }
             } catch (cancelled: CancellationException) {
@@ -769,6 +770,7 @@ class TerminalSession(
                 for (chunk in session.stderr) {
                     if (closed.get()) break
                     recordTranscript(chunk)
+                    pluginHost?.dispatchTerminalOutput(pluginSession, chunk)
                     emulator.writeInput(chunk)
                 }
             } catch (cancelled: CancellationException) {

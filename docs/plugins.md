@@ -53,10 +53,12 @@ timestamps, source (`terminal`/`agent`) and redacted flag.
 
 - Capture observes the PTY input seam and reconstructs local line editing (backspace,
   Ctrl-U/Ctrl-C/Ctrl-W, arrows, delete, paste/bracketed paste, local Up/Down recall).
-- Capture is fail-closed before authentication and supports explicit echo-disabled /
-  interactive-secret-prompt safety signals, manual pause, capture disable, and a
-  per-host opt-out list. The history screen and settings show a **capture paused**
-  indicator and reasons.
+- Capture is fail-closed before authentication, detects common interactive secret
+  prompts from terminal output (`password:`, `passphrase:`, `[sudo] password for ...:`,
+  `PIN:` and similar, ANSI stripped), tracks `stty -echo`/`stty echo` and `read -s`
+  commands, and also supports explicit echo-disabled / interactive-secret-prompt safety
+  signals, manual pause, capture disable, and a per-host opt-out list. The history
+  screen and settings show a **capture paused** indicator and reasons.
 - Best-effort secret redaction runs before saving for PEM blocks, Bearer headers,
   GitHub/Slack/OpenAI-style tokens, AWS/Google keys, credential URLs, `KEY_SECRET/TOKEN/
   PASSWORD/API_KEY=...`, `--password` and `-p` password arguments. It is not a
@@ -68,12 +70,12 @@ timestamps, source (`terminal`/`agent`) and redacted flag.
   button) supports substring/fuzzy search, host filter chips, timestamp/redacted/failed
   markers, tap-to-insert into the active terminal without execution, and long-press
   explicit Run confirmation.
-- **Honest limits:** input-side capture cannot see editable remote prompts or nested
-  remote shells, cannot know remote `stty -echo` changes unless the host provides an
-  explicit safety signal (GooseSSH currently wires authentication lifecycle, manual
-  pause, host opt-out and capture state), and only records commands submitted with Enter
-  in the local line model. Redaction is best-effort. Tab completion and remote
-  readline behavior are not modelled.
+- **Honest limits:** output prompt detection is pattern-based and cannot recognise
+  arbitrary/custom secret prompts; echo-disabled state is tracked from `stty` and
+  `read -s` commands and explicit safety signals, not from a remote termios channel.
+  Editable remote prompts and nested remote shells are not modelled; only commands
+  submitted with Enter in the local line model are recorded. Redaction is best-effort,
+  and tab completion/remote readline behavior is not modelled.
 - **Reserved future agent path:** `AgentEvent.kt` defines `SignedAgentEvent`,
   `AgentEventVerifier` and `HmacAgentEventVerifier` (out-of-band session nonce,
   strictly monotonic sequence, HMAC-SHA256 over session id + sequence + payload) for a

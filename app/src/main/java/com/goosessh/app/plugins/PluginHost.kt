@@ -13,6 +13,7 @@ class PluginHost(
 ) {
     private class Contributions {
         val inputObservers = mutableListOf<TerminalInputObserver>()
+        val outputObservers = mutableListOf<TerminalOutputObserver>()
         val lifecycleListeners = mutableListOf<SessionLifecycleListener>()
         val actions = mutableListOf<PluginTerminalAction>()
         val settingsSections = mutableListOf<PluginSettingsSection>()
@@ -138,6 +139,7 @@ class PluginHost(
     private fun cleanupPlugin(pluginId: String) {
         val registration = registrations[pluginId] ?: return
         registration.contributions.inputObservers.clear()
+        registration.contributions.outputObservers.clear()
         registration.contributions.lifecycleListeners.clear()
         registration.contributions.actions.clear()
         registration.contributions.settingsSections.clear()
@@ -153,6 +155,10 @@ class PluginHost(
 
     internal fun registerInputObserver(pluginId: String, observer: TerminalInputObserver) {
         activeRegistration(pluginId)?.contributions?.inputObservers?.add(observer)
+    }
+
+    internal fun registerOutputObserver(pluginId: String, observer: TerminalOutputObserver) {
+        activeRegistration(pluginId)?.contributions?.outputObservers?.add(observer)
     }
 
     internal fun registerOscClaim(pluginId: String, number: Int, interceptor: OscEventInterceptor) {
@@ -219,6 +225,16 @@ class PluginHost(
             for (observer in registration.contributions.inputObservers.toList()) {
                 runCatching { observer.onTerminalInput(session, snapshot) }
                     .onFailure { log("Plugin ${registration.plugin.id} failed in terminal input observer", it) }
+            }
+        }
+    }
+
+    fun dispatchTerminalOutput(session: PluginSessionInfo, bytes: ByteArray) {
+        for (registration in sortedActiveRegistrations()) {
+            val snapshot = bytes.copyOf()
+            for (observer in registration.contributions.outputObservers.toList()) {
+                runCatching { observer.onTerminalOutput(session, snapshot) }
+                    .onFailure { log("Plugin ${registration.plugin.id} failed in terminal output observer", it) }
             }
         }
     }
