@@ -15,6 +15,7 @@ internal class MouseReportingTracker {
     private var sgr = false
 
     val reportsMouse: Boolean get() = x10 || press || buttonDrag || anyDrag
+    val dragReporting: Boolean get() = buttonDrag || anyDrag
     val sgrEncoding: Boolean get() = sgr
 
     /**
@@ -101,6 +102,42 @@ internal class MouseReportingTracker {
                 '['.code.toByte(),
                 'M'.code.toByte(),
                 (32 + button).coerceAtMost(255).toByte(),
+                (32 + safeCol).coerceAtMost(255).toByte(),
+                (32 + safeRow).coerceAtMost(255).toByte(),
+            )
+        }
+    }
+
+    /**
+     * Encode a click/mouse-button event. [button] is 0 for the left button;
+     * [pressed] is false for release; [motion] marks a drag/motion event.
+     */
+    fun encodeButton(
+        button: Int,
+        pressed: Boolean,
+        motion: Boolean,
+        col: Int,
+        row: Int,
+    ): ByteArray? {
+        if (!reportsMouse) return null
+        if (motion && !dragReporting) return null
+        val safeCol = col.coerceAtLeast(1)
+        val safeRow = row.coerceAtLeast(1)
+        return if (sgr) {
+            val code = if (motion) 32 + button else button
+            val final = if (pressed) 'M' else 'm'
+            "\u001B[<$code;$safeCol;${safeRow}$final".toByteArray(Charsets.US_ASCII)
+        } else {
+            val code = when {
+                !pressed -> 3
+                motion -> 32 + button
+                else -> button
+            }
+            byteArrayOf(
+                ESC.toByte(),
+                '['.code.toByte(),
+                'M'.code.toByte(),
+                (32 + code).coerceAtMost(255).toByte(),
                 (32 + safeCol).coerceAtMost(255).toByte(),
                 (32 + safeRow).coerceAtMost(255).toByte(),
             )

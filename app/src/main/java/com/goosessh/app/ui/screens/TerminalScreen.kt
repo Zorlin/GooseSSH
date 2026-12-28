@@ -413,6 +413,17 @@ fun TerminalScreen(
         }
     }
 
+    fun toggleExtraKeysRibbon() {
+        if (!settings.showExtraKeys) return
+        val bringingBack = extraKeysHidden
+        extraKeysHidden = !extraKeysHidden
+        if (bringingBack) {
+            keyboardVisible = true
+            focusRequester.requestFocus()
+            imeShowToken += 1
+        }
+    }
+
     DisposableEffect(sessionKey, repository) {
         VolumeKeyRouter.onVolumeKey = handler@{ keyCode ->
             val delta = when (keyCode) {
@@ -832,6 +843,14 @@ fun TerminalScreen(
                                         },
                                     )
                                     DropdownMenuItem(
+                                        text = { Text(if (extraKeysHidden) "Show extra keys" else "Hide extra keys") },
+                                        enabled = settings.showExtraKeys,
+                                        onClick = {
+                                            menuOpen = false
+                                            toggleExtraKeysRibbon()
+                                        },
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("Hide toolbar") },
                                         onClick = {
                                             menuOpen = false
@@ -910,17 +929,7 @@ fun TerminalScreen(
                         modifierManager = tracker,
                         delKeyMode = if (spec.backspaceMode == 1) DelKeyMode.Backspace else DelKeyMode.Delete,
                         rightAltMode = if (settings.rightAltMode == 1) RightAltMode.Meta else RightAltMode.CharacterModifier,
-                        onTerminalTap = {
-                            if (settings.showExtraKeys) {
-                                val bringingBackRibbon = extraKeysHidden
-                                extraKeysHidden = !extraKeysHidden
-                                if (bringingBackRibbon) {
-                                    keyboardVisible = true
-                                    focusRequester.requestFocus()
-                                    imeShowToken += 1
-                                }
-                            }
-                        },
+                        onTerminalTap = { toggleExtraKeysRibbon() },
                         onDoubleTap = {
                             toolbarVisible = !toolbarVisible
                         },

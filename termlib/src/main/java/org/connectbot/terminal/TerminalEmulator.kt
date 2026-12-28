@@ -145,6 +145,21 @@ sealed interface TerminalEmulator : AutoCloseable {
     fun dispatchMouseWheel(up: Boolean, col: Int, row: Int): Boolean
 
     /**
+     * Send a mouse button/drag event if the application enabled mouse reporting.
+     * @param button 0 for left button.
+     * @param pressed True for press, false for release.
+     * @param motion True for a drag/motion event while pressed.
+     * @return True if the event was encoded and sent.
+     */
+    fun dispatchMouseButton(
+        button: Int,
+        pressed: Boolean,
+        motion: Boolean,
+        col: Int,
+        row: Int,
+    ): Boolean
+
+    /**
      * Clears the terminal emulator screen.
      */
     fun clearScreen()
@@ -623,6 +638,7 @@ internal class TerminalEmulatorImpl(
         oscParser.reset()
         mouseReportingTracker.reset()
         mouseReporting = false
+        mouseDragReporting = false
         sgrMouseEncoding = false
         terminalTitle = ""
         outputBatch = null
@@ -639,6 +655,7 @@ internal class TerminalEmulatorImpl(
 
     private val mouseReportingTracker = MouseReportingTracker()
     @Volatile private var mouseReporting = false
+    @Volatile private var mouseDragReporting = false
     @Volatile private var sgrMouseEncoding = false
 
     // ================================================================================
@@ -668,9 +685,11 @@ internal class TerminalEmulatorImpl(
     private fun updateMouseReportingLocked(data: ByteArray, offset: Int, length: Int) {
         if (!mouseReportingTracker.feed(data, offset, length)) return
         val reports = mouseReportingTracker.reportsMouse
+        val drag = mouseReportingTracker.dragReporting
         val sgr = mouseReportingTracker.sgrEncoding
-        if (reports == mouseReporting && sgr == sgrMouseEncoding) return
+        if (reports == mouseReporting && drag == mouseDragReporting && sgr == sgrMouseEncoding) return
         mouseReporting = reports
+        mouseDragReporting = drag
         sgrMouseEncoding = sgr
         propertyChanged = true
         requestProcessPendingUpdatesLocked()
@@ -753,6 +772,25 @@ internal class TerminalEmulatorImpl(
             synchronized(damageLock) {
                 checkNotClosed()
                 val sequence = mouseReportingTracker.encodeWheel(up, col, row) ?: return@synchronized false
+                onKeyboardInput(sequence)
+                true
+            }
+        }
+    }
+
+    override fun dispatchMouseButton(
+        button: Int,
+        pressed: Boolean,
+        motion: Boolean,
+        col: Int,
+        row: Int,
+    ): Boolean {
+        checkNotClosed()
+        return commands.call {
+            synchronized(damageLock) {
+                checkNotClosed()
+                val sequence = mouseReportingTracker.encodeButton(button, pressed, motion, col, row)
+                    ?: return@synchronized false
                 onKeyboardInput(sequence)
                 true
             }
@@ -1366,6 +1404,7 @@ internal class TerminalEmulatorImpl(
             sequenceNumber = sequenceNumber++,
             alternateScreen = isAltScreenActive,
             mouseReporting = mouseReporting,
+            mouseDragReporting = mouseDragReporting,
             sgrMouseEncoding = sgrMouseEncoding,
             hasImageAssets = hasImages,
         )
