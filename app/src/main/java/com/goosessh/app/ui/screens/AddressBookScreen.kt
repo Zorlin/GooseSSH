@@ -26,6 +26,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,7 @@ import com.goosessh.app.ui.components.PortForwardCard
 fun AddressBookScreen(
     repository: AppRepository,
     initialTab: Int = 0, // 0 = Connections, 1 = Identities, 2 = Port forwards
+    onTabChanged: (Int) -> Unit = {},
     onBack: () -> Unit,
     onOpenTerminal: (String) -> Unit,
     onEditConnection: (String?) -> Unit,
@@ -85,6 +87,7 @@ fun AddressBookScreen(
     )
     val scope = rememberCoroutineScope()
     val tab = pagerState.currentPage
+    LaunchedEffect(tab) { onTabChanged(tab) }
     var selectedGroupId by rememberSaveable { mutableStateOf<String?>(null) }
 
     var deleteConnectionId by remember { mutableStateOf<String?>(null) }
