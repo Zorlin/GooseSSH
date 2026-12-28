@@ -225,8 +225,8 @@ fun IdentityCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val modes = buildList {
-                    if (identity.password.isNotBlank()) add("password")
-                    if (identity.privateKey.isNotBlank()) add("private key")
+                    if (identity.passwordText.isNotBlank()) add("password")
+                    if (identity.privateKeyText.isNotBlank()) add("private key")
                 }
                 val subtitle = buildString {
                     if (identity.username.isNotBlank()) append(identity.username)

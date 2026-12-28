@@ -4,12 +4,15 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Base64
 import android.util.Log
+import android.widget.Toast
 import androidx.compose.ui.graphics.Color
 import com.goosessh.app.data.AppRepository
 import com.goosessh.app.data.HostKeyRecord
@@ -20,11 +23,14 @@ import com.goosessh.app.ui.terminal.TerminalPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +58,7 @@ import org.connectbot.terminal.TerminalDimensions
 import org.connectbot.terminal.TerminalEmulator
 import org.connectbot.terminal.TerminalEmulatorFactory
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 
 sealed interface SessionStatus {
@@ -110,8 +117,8 @@ class TerminalSession(
     private val portForwarders = java.util.concurrent.CopyOnWriteArrayList<PortForwarder>()
     private val activeForwardIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val transcriptLock = Any()
-    private val transcript = java.io.ByteArrayOutputStream()
-    private val maxTranscriptBytes = 4 * 1024 * 1024
+    private val transcript = TranscriptBuffer(MAX_TRANSCRIPT_BYTES)
+    private val clipboardBlockNoticeShown = AtomicBoolean(false)
 
     val isClosed: Boolean get() = closed.get()
 
@@ -153,7 +160,7 @@ class TerminalSession(
         },
         onBell = { ringBell() },
         onResize = { dims -> resizeRemote(dims) },
-        onClipboardCopy = { text -> copyToClipboard(text) },
+        onClipboardCopy = { text -> handleRemoteClipboardCopy(text) },
         autoDetectUrls = false,
         boldAsBright = true,
         maxScrollbackLines = 5_000,
@@ -196,7 +203,7 @@ class TerminalSession(
     }
 
     fun transcriptText(): String {
-        val raw = synchronized(transcriptLock) { transcript.toByteArray() }
+        val raw = synchronized(transcriptLock) { transcript.snapshot() }
         val decoded = String(raw, Charsets.UTF_8)
         val withoutCsi = decoded
             .replace(Regex("\\u001B\\[[0-?]*[ -/]*[@-~]"), "")
@@ -210,7 +217,7 @@ class TerminalSession(
 
     fun clearTerminal() {
         emulator.clearScreen()
-        synchronized(transcriptLock) { transcript.reset() }
+        synchronized(transcriptLock) { transcript.clear() }
     }
 
     fun setStatsPreferences(
@@ -252,10 +259,23 @@ class TerminalSession(
 
     private fun recordTranscript(chunk: ByteArray) {
         synchronized(transcriptLock) {
-            if (transcript.size() + chunk.size <= maxTranscriptBytes) {
-                transcript.write(chunk)
-            } else if (transcript.size() < maxTranscriptBytes) {
-                transcript.write(chunk, 0, maxTranscriptBytes - transcript.size())
+            transcript.append(chunk)
+        }
+    }
+
+    private fun handleRemoteClipboardCopy(text: String) {
+        if (spec.allowRemoteClipboard) {
+            copyToClipboard(text)
+        } else {
+            Log.w("TerminalSession", "Blocked OSC 52 clipboard write for ${spec.host}; opt-in is disabled")
+            if (clipboardBlockNoticeShown.compareAndSet(false, true)) {
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(
+                        appContext,
+                        "Remote clipboard write blocked — enable it in this connection's settings",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
             }
         }
     }
@@ -305,7 +325,8 @@ class TerminalSession(
                 clientVersion = "SSH-2.0-GooseSSH_0.1"
                 hostKeyVerifier = verifier
                 keepAliveIntervalMs = 30_000L
-                // Let an interactive host-key prompt wait without a handshake timeout.
+                // Managed by connectWithHandshakeTimeout() so the deadline pauses while
+                // an interactive host-key prompt is open.
                 handshakeTimeoutMs = 0L
                 obscureKeystrokeTimingIntervalMs = 0L
                 // Keep the transport alive long enough for exitInfo to report a clean
@@ -315,7 +336,7 @@ class TerminalSession(
             val ssh = SshClient(config)
             client = ssh
 
-            when (val result = ssh.connect()) {
+            when (val result = connectWithHandshakeTimeout(ssh)) {
                 ConnectResult.Success -> Unit
                 is ConnectResult.HostKeyRejected -> {
                     fail("Host key rejected")
@@ -394,6 +415,38 @@ class TerminalSession(
             throw cancelled
         } catch (e: Exception) {
             fail(e.message ?: "Connection failed")
+        }
+    }
+
+    private suspend fun connectWithHandshakeTimeout(ssh: SshClient): ConnectResult = coroutineScope {
+        val timer = HandshakeTimer()
+        val connectJob = async(start = CoroutineStart.UNDISPATCHED) { ssh.connect() }
+        var lastTickMs = SystemClock.elapsedRealtime()
+        try {
+            while (true) {
+                val result = withTimeoutOrNull(100L) { connectJob.await() }
+                if (result != null) return@coroutineScope result
+                val now = SystemClock.elapsedRealtime()
+                val promptPaused = _prompt.value != null
+                val withinBudget = timer.advance(now - lastTickMs, paused = promptPaused)
+                lastTickMs = now
+                if (!withinBudget) {
+                    connectJob.cancel()
+                    try {
+                        ssh.disconnect()
+                    } catch (_: Exception) {
+                    }
+                    return@coroutineScope ConnectResult.TransportError(
+                        TimeoutException("Connection timed out"),
+                    )
+                }
+            }
+            @Suppress("UNREACHABLE_CODE")
+            ConnectResult.TransportError(TimeoutException("Connection timed out"))
+        } finally {
+            if (!connectJob.isCompleted) {
+                connectJob.cancel()
+            }
         }
     }
 
@@ -501,13 +554,15 @@ class TerminalSession(
     ) : HostKeyVerifier {
         override suspend fun verify(key: PublicKey): Boolean {
             val encoded = Base64.encodeToString(key.encoded, Base64.NO_WRAP)
-            val entries = repository.state.value.knownHosts.filter {
-                it.host.equals(host, ignoreCase = true) && it.port == port
-            }
-            if (entries.any { it.algorithm == key.type && it.keyBase64 == encoded }) {
-                return true
-            }
-            val changed = entries.any { it.algorithm == key.type }
+            val decision = decideHostKey(
+                records = repository.state.value.knownHosts,
+                host = host,
+                port = port,
+                algorithm = key.type,
+                keyBase64 = encoded,
+            )
+            if (decision == HostKeyDecision.Trusted) return true
+            val changed = decision == HostKeyDecision.Changed
             val fingerprint = KeyFingerprint.sha256(key.encoded)
             val deferred = CompletableDeferred<Boolean>()
             val prompt = TerminalPrompt.HostKey(
@@ -971,6 +1026,7 @@ class TerminalSession(
 
 
 private const val STATS_HISTORY_SIZE = 30
+private const val MAX_TRANSCRIPT_BYTES = 4 * 1024 * 1024
 private const val REMOTE_STATS_COMMAND =
     "echo __GOOSE_STAT__; cat /proc/stat 2>/dev/null; " +
         "echo __GOOSE_MEM__; cat /proc/meminfo 2>/dev/null; " +

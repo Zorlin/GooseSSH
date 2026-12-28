@@ -42,6 +42,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.goosessh.app.data.AppRepository
 import com.goosessh.app.data.Identity
+import com.goosessh.app.data.Secret
+import com.goosessh.app.data.isUnreadable
+import com.goosessh.app.data.mergeEditedSecret
 import com.goosessh.app.ui.components.GooseTopBar
 import com.goosessh.app.ui.components.SecretTextField
 import com.goosessh.app.ui.components.SectionTitle
@@ -59,9 +62,9 @@ fun IdentityEditorScreen(
     }
     var nickname by remember(identityId) { mutableStateOf(existing?.nickname.orEmpty()) }
     var username by remember(identityId) { mutableStateOf(existing?.username.orEmpty()) }
-    var password by remember(identityId) { mutableStateOf(existing?.password.orEmpty()) }
-    var privateKey by remember(identityId) { mutableStateOf(existing?.privateKey.orEmpty()) }
-    var passphrase by remember(identityId) { mutableStateOf(existing?.passphrase.orEmpty()) }
+    var password by remember(identityId) { mutableStateOf(existing?.passwordText.orEmpty()) }
+    var privateKey by remember(identityId) { mutableStateOf(existing?.privateKeyText.orEmpty()) }
+    var passphrase by remember(identityId) { mutableStateOf(existing?.passphraseText.orEmpty()) }
     var publicKey by remember(identityId) { mutableStateOf(existing?.publicKey.orEmpty()) }
     var generating by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -96,9 +99,9 @@ fun IdentityEditorScreen(
         val identity = (existing ?: Identity()).copy(
             nickname = nickname.trim(),
             username = cleanUsername,
-            password = password,
-            privateKey = privateKey.trim(),
-            passphrase = passphrase,
+            password = mergeEditedSecret(existing?.password ?: Secret.Absent, password),
+            privateKey = mergeEditedSecret(existing?.privateKey ?: Secret.Absent, privateKey.trim()),
+            passphrase = mergeEditedSecret(existing?.passphrase ?: Secret.Absent, passphrase),
             publicKey = publicKey.trim(),
         )
         repository.saveIdentity(identity)
@@ -151,6 +154,13 @@ fun IdentityEditorScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (existing?.let { it.password.isUnreadable || it.privateKey.isUnreadable || it.passphrase.isUnreadable } == true) {
+                Text(
+                    text = "Some saved credentials could not be decrypted on this device. Leave those fields blank to keep the existing ciphertext, or enter replacements.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
 
             SectionTitle("Private key")
             OutlinedTextField(

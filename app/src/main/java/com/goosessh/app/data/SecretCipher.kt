@@ -9,11 +9,16 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+interface SecretCodec {
+    fun encrypt(plain: String): String
+    fun decrypt(value: String): Secret
+}
+
 /**
  * Encrypts credential material at rest with an AES-256-GCM key held in Android Keystore.
  * Values are encoded as "enc1:<base64(iv)>:<base64(ciphertext)>".
  */
-class SecretCipher {
+class SecretCipher : SecretCodec {
     private val alias = "goosessh.secret.v1"
 
     private fun key(): SecretKey {
@@ -34,7 +39,7 @@ class SecretCipher {
         return generator.generateKey()
     }
 
-    fun encrypt(plain: String): String {
+    override fun encrypt(plain: String): String {
         if (plain.isEmpty()) return ""
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -44,20 +49,22 @@ class SecretCipher {
             Base64.encodeToString(encrypted, Base64.NO_WRAP)
     }
 
-    fun decrypt(value: String): String {
-        if (!value.startsWith("enc1:")) return value
+    override fun decrypt(value: String): Secret {
+        if (value.isEmpty()) return Secret.Absent
+        if (!value.startsWith("enc1:")) return Secret.Available(value)
         return try {
             val parts = value.split(':', limit = 3)
-            if (parts.size != 3) return ""
+            if (parts.size != 3) return Secret.Unreadable(value)
             val iv = Base64.decode(parts[1], Base64.NO_WRAP)
             val encrypted = Base64.decode(parts[2], Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(encrypted), Charsets.UTF_8)
+            Secret.Available(String(cipher.doFinal(encrypted), Charsets.UTF_8))
         } catch (_: Exception) {
-            // Keystore material cannot migrate between installs/devices. Treat undecryptable
-            // legacy values as empty and let the user re-enter them.
-            ""
+            // Preserve the original ciphertext rather than collapsing it to an empty
+            // secret; the key may simply be temporarily unavailable, and a later save
+            // must not erase the only copy of the credential.
+            Secret.Unreadable(value)
         }
     }
 }

@@ -1,0 +1,34 @@
+package com.goosessh.app.data
+
+/**
+ * Credential material as stored on disk.
+ *
+ * Keeping "unreadable ciphertext" distinct from "absent" is important: if the
+ * Keystore key is temporarily unavailable (or the ciphertext is malformed), a
+ * later unrelated save must write the original ciphertext back untouched instead
+ * of replacing it with an empty value.
+ */
+sealed interface Secret {
+    data object Absent : Secret
+    data class Available(val value: String) : Secret
+    data class Unreadable(val ciphertext: String) : Secret
+}
+
+val Secret.plaintext: String
+    get() = (this as? Secret.Available)?.value.orEmpty()
+
+val Secret.isConfigured: Boolean
+    get() = this is Secret.Available && value.isNotEmpty()
+
+val Secret.isUnreadable: Boolean
+    get() = this is Secret.Unreadable
+
+/**
+ * Resolves an edited form field back into a secret. An unreadable stored value
+ * is preserved when the user leaves the replacement field blank.
+ */
+fun mergeEditedSecret(original: Secret, input: String): Secret = when {
+    input.isNotEmpty() -> Secret.Available(input)
+    original is Secret.Unreadable -> original
+    else -> Secret.Absent
+}

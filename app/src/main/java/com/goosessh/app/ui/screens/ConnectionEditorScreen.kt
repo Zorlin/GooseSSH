@@ -67,6 +67,7 @@ fun ConnectionEditorScreen(
     var showLoadStat by remember(connectionId) { mutableStateOf(existing?.showLoadStat ?: false) }
     var showUptimeStat by remember(connectionId) { mutableStateOf(existing?.showUptimeStat ?: false) }
     var showNetworkStat by remember(connectionId) { mutableStateOf(existing?.showNetworkStat ?: false) }
+    var allowRemoteClipboard by remember(connectionId) { mutableStateOf(existing?.allowRemoteClipboard ?: false) }
     var showGroupPrompt by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -97,6 +98,7 @@ fun ConnectionEditorScreen(
                     showLoadStat = showLoadStat,
                     showUptimeStat = showUptimeStat,
                     showNetworkStat = showNetworkStat,
+                    allowRemoteClipboard = allowRemoteClipboard,
                 )
                 repository.saveConnection(profile)
                 onBack()
@@ -177,8 +179,8 @@ fun ConnectionEditorScreen(
                 val summary = buildString {
                     if (identity.username.isNotBlank()) append("User: ${identity.username}")
                     val methods = buildList {
-                        if (identity.password.isNotBlank()) add("password")
-                        if (identity.privateKey.isNotBlank()) add("private key")
+                        if (identity.passwordText.isNotBlank()) add("password")
+                        if (identity.privateKeyText.isNotBlank()) add("private key")
                     }
                     if (methods.isNotEmpty()) {
                         if (isNotEmpty()) append("  ·  ")
@@ -248,43 +250,51 @@ fun ConnectionEditorScreen(
                 ),
             )
 
+            SectionTitle("Terminal security")
+            SettingToggleRow(
+                title = "Allow remote clipboard (OSC 52)",
+                subtitle = "Let programs running on this host replace your device clipboard. Off by default.",
+                checked = allowRemoteClipboard,
+                onCheckedChange = { allowRemoteClipboard = it },
+            )
+
             SectionTitle("Stats for nerds")
             Text(
                 text = "Optional live applets in the terminal hostname ribbon. Metrics are collected over a separate SSH exec channel using standard Linux /proc files; nothing is installed on the host.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            StatToggleRow(
+            SettingToggleRow(
                 title = "CPU usage",
                 subtitle = "Tiny sparkline from /proc/stat",
                 checked = showCpuStat,
                 onCheckedChange = { showCpuStat = it },
             )
-            StatToggleRow(
+            SettingToggleRow(
                 title = "RAM usage",
                 subtitle = "Memory use from /proc/meminfo",
                 checked = showRamStat,
                 onCheckedChange = { showRamStat = it },
             )
-            StatToggleRow(
+            SettingToggleRow(
                 title = "Latency",
                 subtitle = "End-to-end SSH round-trip time",
                 checked = showLatencyStat,
                 onCheckedChange = { showLatencyStat = it },
             )
-            StatToggleRow(
+            SettingToggleRow(
                 title = "Load average",
                 subtitle = "1-minute load average from /proc/loadavg",
                 checked = showLoadStat,
                 onCheckedChange = { showLoadStat = it },
             )
-            StatToggleRow(
+            SettingToggleRow(
                 title = "Uptime",
                 subtitle = "Remote uptime from /proc/uptime",
                 checked = showUptimeStat,
                 onCheckedChange = { showUptimeStat = it },
             )
-            StatToggleRow(
+            SettingToggleRow(
                 title = "Network throughput",
                 subtitle = "Combined RX/TX rate from /proc/net/dev",
                 checked = showNetworkStat,
@@ -318,7 +328,7 @@ fun ConnectionEditorScreen(
 
 
 @Composable
-private fun StatToggleRow(
+private fun SettingToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,

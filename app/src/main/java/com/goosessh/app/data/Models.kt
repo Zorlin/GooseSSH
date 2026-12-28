@@ -19,11 +19,15 @@ data class Identity(
     val id: String = UUID.randomUUID().toString(),
     val nickname: String = "",
     val username: String = "",
-    val password: String = "",
-    val privateKey: String = "",
-    val passphrase: String = "",
+    val password: Secret = Secret.Absent,
+    val privateKey: Secret = Secret.Absent,
+    val passphrase: Secret = Secret.Absent,
     val publicKey: String = "",
 ) {
+    val passwordText: String get() = password.plaintext
+    val privateKeyText: String get() = privateKey.plaintext
+    val passphraseText: String get() = passphrase.plaintext
+
     fun displayName(): String = nickname.ifBlank { username.ifBlank { "Unnamed identity" } }
 }
 
@@ -46,6 +50,7 @@ data class ConnectionProfile(
     val showLoadStat: Boolean = false,
     val showUptimeStat: Boolean = false,
     val showNetworkStat: Boolean = false,
+    val allowRemoteClipboard: Boolean = false,
 ) {
     fun displayName(): String = nickname.ifBlank { host.ifBlank { "New connection" } }
 
@@ -127,6 +132,7 @@ data class SessionSpec(
     val passphrase: String? = null,
     val runSnippet: String? = null,
     val backspaceMode: Int = 0,
+    val allowRemoteClipboard: Boolean = false,
     val sessionKey: String = UUID.randomUUID().toString(),
 ) {
     fun displayName(): String = nickname.ifBlank { host }

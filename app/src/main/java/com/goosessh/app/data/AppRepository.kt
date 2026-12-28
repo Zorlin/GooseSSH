@@ -2,38 +2,51 @@ package com.goosessh.app.data
 
 import android.content.Context
 import android.util.Base64
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.connectbot.sshlib.SshKeys
 import org.connectbot.sshlib.SshSigning
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.KeyPairGenerator
 
 /**
  * Local, offline-first store for connections, identities, snippets, known hosts and settings.
  * Credential fields are encrypted with [SecretCipher] before being written to disk.
  */
-class AppRepository(context: Context) {
-    private val appContext = context.applicationContext
-    private val file = File(appContext.filesDir, "goosessh_state.json")
-    private val cipher = SecretCipher()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val writeMutex = Mutex()
+class AppRepository internal constructor(
+    private val file: File,
+    private val cipher: SecretCodec,
+    private val scope: CoroutineScope,
+) {
+    constructor(context: Context) : this(
+        file = File(context.applicationContext.filesDir, "goosessh_state.json"),
+        cipher = SecretCipher(),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    )
 
     private val stateLock = Any()
     private val _state = MutableStateFlow(load())
     val state: StateFlow<AppState> = _state.asStateFlow()
+
+    private val persistLock = Any()
+    private var pendingSnapshot: AppState? = null
+    private var writerJob: Job? = null
 
     // ---- Connections ----
 
@@ -147,7 +160,7 @@ class AppRepository(context: Context) {
 
     fun addKnownHost(record: HostKeyRecord) = update { state ->
         val remaining = state.knownHosts.filterNot {
-            it.host.equals(record.host, ignoreCase = true) && it.port == record.port && it.algorithm == record.algorithm
+            it.host.equals(record.host, ignoreCase = true) && it.port == record.port
         }
         state.copy(knownHosts = remaining + record)
     }
@@ -205,7 +218,7 @@ class AppRepository(context: Context) {
         val identity = Identity(
             nickname = username.trim().ifBlank { host.trim() },
             username = username.trim(),
-            password = password,
+            password = if (password.isEmpty()) Secret.Absent else Secret.Available(password),
         )
         val connection = ConnectionProfile(
             nickname = "${username.trim()}@${host.trim()}",
@@ -229,11 +242,12 @@ class AppRepository(context: Context) {
             host = connection.host,
             port = connection.port,
             username = identity?.username.orEmpty(),
-            password = identity?.password?.ifEmpty { null },
-            privateKey = identity?.privateKey?.ifEmpty { null },
-            passphrase = identity?.passphrase?.ifEmpty { null },
+            password = identity?.passwordText?.ifEmpty { null },
+            privateKey = identity?.privateKeyText?.ifEmpty { null },
+            passphrase = identity?.passphraseText?.ifEmpty { null },
             runSnippet = snippet?.content,
             backspaceMode = connection.backspaceMode,
+            allowRemoteClipboard = connection.allowRemoteClipboard,
         )
     }
 
@@ -258,6 +272,15 @@ class AppRepository(context: Context) {
 
     // ---- Persistence ----
 
+    internal suspend fun awaitPersistence() {
+        while (true) {
+            val job = synchronized(persistLock) { writerJob }
+            job?.join()
+            val settled = synchronized(persistLock) { writerJob == null && pendingSnapshot == null }
+            if (settled) return
+        }
+    }
+
     private fun update(transform: (AppState) -> AppState) {
         val snapshot = synchronized(stateLock) {
             val next = transform(_state.value)
@@ -268,31 +291,111 @@ class AppRepository(context: Context) {
     }
 
     private fun persist(snapshot: AppState) {
-        scope.launch {
-            writeMutex.withLock {
-                runCatching {
-                    val parent = file.parentFile
-                    if (parent != null && !parent.exists()) parent.mkdirs()
-                    file.writeText(serializeState(snapshot))
+        synchronized(persistLock) {
+            pendingSnapshot = snapshot
+            if (writerJob?.isActive == true) return
+            val job = scope.launch(start = CoroutineStart.LAZY) { drainPersistQueue() }
+            writerJob = job
+            job.start()
+        }
+    }
+
+    private suspend fun drainPersistQueue() {
+        while (true) {
+            val snapshot = synchronized(persistLock) {
+                val next = pendingSnapshot
+                pendingSnapshot = null
+                if (next == null) {
+                    writerJob = null
+                    null
+                } else {
+                    next
                 }
+            } ?: return
+            try {
+                writeAtomically(serializeState(snapshot))
+            } catch (e: Exception) {
+                // Keep the previous on-disk state intact. Encryption or serialization
+                // failures must never cause a blank or partial state file to overwrite
+                // good credentials.
+                Log.e("AppRepository", "Failed to persist state; keeping previous file", e)
             }
+        }
+    }
+
+    private fun writeAtomically(content: String) {
+        val parent = file.parentFile ?: error("State file has no parent directory")
+        if (!parent.exists() && !parent.mkdirs()) {
+            error("Could not create state directory ${parent.path}")
+        }
+        val temp = File(parent, "${file.name}.tmp")
+        try {
+            FileOutputStream(temp).use { output ->
+                output.write(content.toByteArray(Charsets.UTF_8))
+                output.flush()
+                output.fd.sync()
+            }
+            try {
+                Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+        } finally {
+            if (temp.exists()) runCatching { temp.delete() }
         }
     }
 
     private fun load(): AppState {
         if (!file.exists()) return AppState()
-        return runCatching {
-            val root = JSONObject(file.readText())
-            AppState(
-                identities = root.optJSONArray("identities").objects().map(::parseIdentity),
-                connections = root.optJSONArray("connections").objects().map(::parseConnection),
-                groups = root.optJSONArray("groups").objects().map(::parseGroup),
-                snippets = root.optJSONArray("snippets").objects().map(::parseSnippet),
-                portForwards = root.optJSONArray("portForwards").objects().map(::parsePortForward),
-                knownHosts = root.optJSONArray("knownHosts").objects().map(::parseHostKey),
-                settings = root.optJSONObject("settings")?.let(::parseSettings) ?: AppSettings(),
-            )
-        }.getOrElse { AppState() }
+        val raw = try {
+            file.readText()
+        } catch (e: Exception) {
+            quarantineCorruptState(e)
+            return AppState()
+        }
+        return try {
+            parseState(raw)
+        } catch (e: Exception) {
+            quarantineCorruptState(e)
+            AppState()
+        }
+    }
+
+    private fun quarantineCorruptState(reason: Throwable) {
+        runCatching {
+            val parent = file.parentFile
+            var candidate = File(parent, "${file.name}.corrupt-${System.currentTimeMillis()}")
+            var suffix = 1
+            while (candidate.exists()) {
+                candidate = File(parent, "${file.name}.corrupt-${System.currentTimeMillis()}-${suffix++}")
+            }
+            if (!file.renameTo(candidate)) {
+                file.copyTo(candidate, overwrite = false)
+            }
+            Log.w("AppRepository", "State file could not be loaded; preserved copy at ${candidate.path}", reason)
+        }
+    }
+
+    private fun parseState(raw: String): AppState {
+        val root = JSONObject(raw)
+        return AppState(
+            identities = root.optJSONArray("identities").objects().map(::parseIdentity),
+            connections = root.optJSONArray("connections").objects().map(::parseConnection),
+            groups = root.optJSONArray("groups").objects().map(::parseGroup),
+            snippets = root.optJSONArray("snippets").objects().map(::parseSnippet),
+            portForwards = root.optJSONArray("portForwards").objects().map(::parsePortForward),
+            knownHosts = root.optJSONArray("knownHosts").objects().map(::parseHostKey),
+            settings = root.optJSONObject("settings")?.let(::parseSettings) ?: AppSettings(),
+        )
     }
 
     private fun serializeState(state: AppState): String {
@@ -308,17 +411,24 @@ class AppRepository(context: Context) {
         return root.toString(2)
     }
 
-    private fun encrypt(value: String): String = runCatching { cipher.encrypt(value) }.getOrElse { "" }
+    private fun encryptSecret(secret: Secret): String = when (secret) {
+        Secret.Absent -> ""
+        is Secret.Unreadable -> secret.ciphertext
+        is Secret.Available -> if (secret.value.isEmpty()) "" else cipher.encrypt(secret.value)
+    }
 
-    private fun decrypt(value: String): String = runCatching { cipher.decrypt(value) }.getOrElse { "" }
+    private fun decryptSecret(value: String): Secret {
+        if (value.isEmpty()) return Secret.Absent
+        return runCatching { cipher.decrypt(value) }.getOrElse { Secret.Unreadable(value) }
+    }
 
     private fun identityToJson(identity: Identity) = JSONObject().apply {
         put("id", identity.id)
         put("nickname", identity.nickname)
         put("username", identity.username)
-        put("password", encrypt(identity.password))
-        put("privateKey", encrypt(identity.privateKey))
-        put("passphrase", encrypt(identity.passphrase))
+        put("password", encryptSecret(identity.password))
+        put("privateKey", encryptSecret(identity.privateKey))
+        put("passphrase", encryptSecret(identity.passphrase))
         put("publicKey", identity.publicKey)
     }
 
@@ -326,9 +436,9 @@ class AppRepository(context: Context) {
         id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
         nickname = obj.optString("nickname"),
         username = obj.optString("username"),
-        password = decrypt(obj.optString("password")),
-        privateKey = decrypt(obj.optString("privateKey")),
-        passphrase = decrypt(obj.optString("passphrase")),
+        password = decryptSecret(obj.optSecretString("password")),
+        privateKey = decryptSecret(obj.optSecretString("privateKey")),
+        passphrase = decryptSecret(obj.optSecretString("passphrase")),
         publicKey = obj.optString("publicKey"),
     )
 
@@ -351,6 +461,7 @@ class AppRepository(context: Context) {
         put("showLoadStat", connection.showLoadStat)
         put("showUptimeStat", connection.showUptimeStat)
         put("showNetworkStat", connection.showNetworkStat)
+        put("allowRemoteClipboard", connection.allowRemoteClipboard)
     }
 
     private fun parseConnection(obj: JSONObject) = ConnectionProfile(
@@ -373,6 +484,7 @@ class AppRepository(context: Context) {
         showLoadStat = obj.optBoolean("showLoadStat", false),
         showUptimeStat = obj.optBoolean("showUptimeStat", false),
         showNetworkStat = obj.optBoolean("showNetworkStat", false),
+        allowRemoteClipboard = obj.optBoolean("allowRemoteClipboard", false),
     )
 
     private fun groupToJson(group: ConnectionGroup) = JSONObject().apply {
@@ -466,6 +578,11 @@ class AppRepository(context: Context) {
         bellVibrate = obj.optBoolean("bellVibrate", false),
         lockAfterMinutes = obj.optInt("lockAfterMinutes", 0),
     )
+}
+
+private fun JSONObject.optSecretString(name: String): String {
+    if (!has(name) || isNull(name)) return ""
+    return optString(name)
 }
 
 private fun JSONArray?.objects(): List<JSONObject> {
