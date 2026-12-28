@@ -122,8 +122,6 @@ data class AppSettings(
     val scrollbackLines: Int = 5000,
     val lockAfterMinutes: Int = 0,
     val appLockEnabled: Boolean = false,
-    val appLockPinHash: String = "",
-    val lockBiometric: Boolean = false,
     val hideInRecents: Boolean = false,
 )
 

@@ -1,6 +1,7 @@
 package com.goosessh.app.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -257,6 +258,86 @@ class AppRepositoryPersistenceTest {
             assertEquals(2, settings.bellMode)
             assertEquals(1, settings.rightAltMode)
             assertEquals(10_000, settings.scrollbackLines)
+        } finally {
+            scope2.cancel()
+        }
+    }
+
+    @Test
+    fun appLockSettingsRoundTripWithoutPinFields() {
+        val file = File(tempFolder.root, "state.json")
+        val scope1 = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope1)
+            repo.saveSettings(
+                repo.state.value.settings.copy(
+                    appLockEnabled = true,
+                    lockAfterMinutes = 5,
+                    hideInRecents = true,
+                ),
+            )
+            runBlocking { repo.awaitPersistence() }
+            val settingsJson = JSONObject(file.readText()).getJSONObject("settings")
+            assertFalse(settingsJson.has("appLockPinHash"))
+            assertFalse(settingsJson.has("lockBiometric"))
+            assertEquals(true, settingsJson.getBoolean("appLockEnabled"))
+        } finally {
+            scope1.cancel()
+        }
+        val scope2 = newScope()
+        try {
+            val repo = newRepository(file, FakeSecretCodec(), scope2)
+            val settings = repo.state.value.settings
+            assertTrue(settings.appLockEnabled)
+            assertEquals(5, settings.lockAfterMinutes)
+            assertTrue(settings.hideInRecents)
+        } finally {
+            scope2.cancel()
+        }
+    }
+
+    @Test
+    fun legacyPinOnlyAppLockIsDisabledOnLoadWhileBiometricLockSurvives() {
+        val pinOnlyFile = File(tempFolder.root, "pin-only.json")
+        pinOnlyFile.writeText(
+            JSONObject().apply {
+                put(
+                    "settings",
+                    JSONObject().apply {
+                        put("appLockEnabled", true)
+                        put("appLockPinHash", "pbkdf2-sha256:120000:c2FsdA==:aGFzaA==")
+                        put("lockBiometric", false)
+                    },
+                )
+            }.toString(),
+        )
+        val scope1 = newScope()
+        try {
+            val repo = newRepository(pinOnlyFile, FakeSecretCodec(), scope1)
+            assertFalse(repo.state.value.settings.appLockEnabled)
+        } finally {
+            scope1.cancel()
+        }
+
+        val biometricFile = File(tempFolder.root, "biometric.json")
+        biometricFile.writeText(
+            JSONObject().apply {
+                put(
+                    "settings",
+                    JSONObject().apply {
+                        put("appLockEnabled", true)
+                        put("appLockPinHash", "pbkdf2-sha256:120000:c2FsdA==:aGFzaA==")
+                        put("lockBiometric", true)
+                        put("lockAfterMinutes", 15)
+                    },
+                )
+            }.toString(),
+        )
+        val scope2 = newScope()
+        try {
+            val repo = newRepository(biometricFile, FakeSecretCodec(), scope2)
+            assertTrue(repo.state.value.settings.appLockEnabled)
+            assertEquals(15, repo.state.value.settings.lockAfterMinutes)
         } finally {
             scope2.cancel()
         }

@@ -78,7 +78,7 @@ class MainActivity : FragmentActivity() {
                         onPendingShortcutHandled = { pendingShortcut.value = null },
                     )
                     if (locked) {
-                        AppLockScreen(repository = repository, appLock = appLock)
+                        AppLockScreen(appLock = appLock)
                     }
                 }
             }
