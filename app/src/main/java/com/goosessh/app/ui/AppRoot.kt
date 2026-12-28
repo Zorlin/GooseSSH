@@ -285,9 +285,30 @@ fun AppRoot(
             initialTab = screen.initialTab,
             onBack = { pop() },
             onOpenTerminal = { connectionId -> requestOpenConnection(connectionId) },
-            onEditConnection = { id -> push(Screen.ConnectionEditor(id)) },
-            onEditIdentity = { id -> push(Screen.IdentityEditor(id)) },
-            onEditPortForward = { id -> push(Screen.PortForwardEditor(id)) },
+            onEditConnection = { id ->
+                val topIndex = backStack.lastIndex
+                val top = backStack[topIndex]
+                if (top is Screen.AddressBook) {
+                    backStack[topIndex] = top.copy(initialTab = 1)
+                }
+                push(Screen.ConnectionEditor(id))
+            },
+            onEditIdentity = { id ->
+                val topIndex = backStack.lastIndex
+                val top = backStack[topIndex]
+                if (top is Screen.AddressBook) {
+                    backStack[topIndex] = top.copy(initialTab = 2)
+                }
+                push(Screen.IdentityEditor(id))
+            },
+            onEditPortForward = { id ->
+                val topIndex = backStack.lastIndex
+                val top = backStack[topIndex]
+                if (top is Screen.AddressBook) {
+                    backStack[topIndex] = top.copy(initialTab = 0)
+                }
+                push(Screen.PortForwardEditor(id))
+            },
         )
 
         is Screen.ConnectionEditor -> ConnectionEditorScreen(
