@@ -2,9 +2,15 @@ package com.goosessh.app.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -12,7 +18,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.goosessh.app.data.BiometricUnlockDuration
 
@@ -34,14 +42,33 @@ fun BiometricUnlockDialog(
                     "The private key for $identityName is protected by biometrics. Authenticate to use it for this session.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                DropdownSelector(
-                    label = "Keep key unlocked",
-                    selectedLabel = duration.label,
-                    modifier = Modifier.fillMaxWidth(),
-                    options = BiometricUnlockDuration.entries.map { option ->
-                        option.label to { duration = option }
-                    },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Keep key unlocked",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    BiometricUnlockDuration.entries.forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = duration == option,
+                                    role = Role.RadioButton,
+                                    onClick = { duration = option },
+                                )
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = duration == option,
+                                onClick = null,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(option.label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
                 error?.let {
                     Text(
                         text = it,
