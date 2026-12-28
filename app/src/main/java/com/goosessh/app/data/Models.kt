@@ -1,0 +1,133 @@
+package com.goosessh.app.data
+
+import java.util.UUID
+
+enum class ConnectionProtocol(val label: String) {
+    SSH("SSH"),
+    MOSH("Mosh"),
+    TELNET("Telnet"),
+    LOCAL("Local"),
+}
+
+enum class PortForwardMode(val label: String) {
+    LOCAL("Local"),
+    REMOTE("Remote"),
+    DYNAMIC("Dynamic (SOCKS)"),
+}
+
+data class Identity(
+    val id: String = UUID.randomUUID().toString(),
+    val nickname: String = "",
+    val username: String = "",
+    val password: String = "",
+    val privateKey: String = "",
+    val passphrase: String = "",
+    val publicKey: String = "",
+) {
+    fun displayName(): String = nickname.ifBlank { username.ifBlank { "Unnamed identity" } }
+}
+
+data class ConnectionProfile(
+    val id: String = UUID.randomUUID().toString(),
+    val nickname: String = "",
+    val host: String = "",
+    val port: Int = 22,
+    val protocol: ConnectionProtocol = ConnectionProtocol.SSH,
+    val identityId: String? = null,
+    val groupIds: List<String> = emptyList(),
+    val runSnippetId: String? = null,
+    val backspaceMode: Int = 0,
+    val moshCommand: String = "",
+    val lastConnectedAt: Long = 0L,
+    val connectionCount: Int = 0,
+    val showCpuStat: Boolean = true,
+    val showRamStat: Boolean = true,
+    val showLatencyStat: Boolean = true,
+    val showLoadStat: Boolean = false,
+    val showUptimeStat: Boolean = false,
+    val showNetworkStat: Boolean = false,
+) {
+    fun displayName(): String = nickname.ifBlank { host.ifBlank { "New connection" } }
+
+    fun endpoint(): String = if (port == 22) host else "$host:$port"
+}
+
+data class ConnectionGroup(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+)
+
+data class Snippet(
+    val id: String = UUID.randomUUID().toString(),
+    val nickname: String = "",
+    val content: String = "",
+) {
+    fun displayName(): String = nickname.ifBlank { content.lineSequence().firstOrNull()?.take(32).orEmpty().ifBlank { "Unnamed snippet" } }
+}
+
+data class PortForward(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "",
+    val connectionId: String = "",
+    val mode: PortForwardMode = PortForwardMode.LOCAL,
+    val localPort: Int = 8080,
+    val remoteHost: String = "localhost",
+    val remotePort: Int = 80,
+    val openInBrowser: Boolean = false,
+    val enabled: Boolean = false,
+) {
+    fun displayName(): String = name.ifBlank { "${mode.label} :$localPort" }
+
+    fun summary(): String = when (mode) {
+        PortForwardMode.LOCAL -> "localhost:$localPort → $remoteHost:$remotePort"
+        PortForwardMode.REMOTE -> "remote :$localPort → localhost:$remotePort"
+        PortForwardMode.DYNAMIC -> "SOCKS5 on localhost:$localPort"
+    }
+}
+
+data class HostKeyRecord(
+    val host: String,
+    val port: Int,
+    val algorithm: String,
+    val keyBase64: String,
+    val fingerprintSha256: String,
+    val addedAt: Long = System.currentTimeMillis(),
+    val lastConnectedAt: Long = 0L,
+)
+
+data class AppSettings(
+    val themeMode: Int = 0, // 0 = follow system, 1 = light, 2 = dark
+    val terminalThemeId: String = "dark",
+    val terminalFontId: String = "jetbrains",
+    val terminalFontSizeSp: Int = 13,
+    val showExtraKeys: Boolean = true,
+    val extraKeysAbove: Boolean = false,
+    val bellVibrate: Boolean = false,
+    val lockAfterMinutes: Int = 0,
+)
+
+data class AppState(
+    val identities: List<Identity> = emptyList(),
+    val connections: List<ConnectionProfile> = emptyList(),
+    val groups: List<ConnectionGroup> = emptyList(),
+    val snippets: List<Snippet> = emptyList(),
+    val portForwards: List<PortForward> = emptyList(),
+    val knownHosts: List<HostKeyRecord> = emptyList(),
+    val settings: AppSettings = AppSettings(),
+)
+
+data class SessionSpec(
+    val connectionId: String? = null,
+    val nickname: String = "",
+    val host: String = "",
+    val port: Int = 22,
+    val username: String = "",
+    val password: String? = null,
+    val privateKey: String? = null,
+    val passphrase: String? = null,
+    val runSnippet: String? = null,
+    val backspaceMode: Int = 0,
+    val sessionKey: String = UUID.randomUUID().toString(),
+) {
+    fun displayName(): String = nickname.ifBlank { host }
+}
