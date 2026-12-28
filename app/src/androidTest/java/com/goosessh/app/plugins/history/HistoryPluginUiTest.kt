@@ -1,16 +1,22 @@
 package com.goosessh.app.plugins.history
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.goosessh.app.plugins.AndroidPluginEnvironment
 import com.goosessh.app.plugins.PluginHost
+import com.goosessh.app.plugins.PluginHostInfo
 import com.goosessh.app.plugins.PluginSessionInfo
 import com.goosessh.app.plugins.PluginStateStore
 import com.goosessh.app.ui.theme.GooseTheme
@@ -42,7 +48,15 @@ class HistoryPluginUiTest {
                 states[pluginId] = enabled
             }
         }
-        host = PluginHost(AndroidPluginEnvironment(context), store)
+        host = PluginHost(
+            AndroidPluginEnvironment(
+                context = context,
+                hostDirectoryProvider = {
+                    listOf(PluginHostInfo("host-ui", "Prod Box", "prod.example.com"))
+                },
+            ),
+            store,
+        )
         plugin = HistoryPlugin()
         host.register(plugin, defaultEnabled = true)
         session = PluginSessionInfo(
@@ -82,13 +96,15 @@ class HistoryPluginUiTest {
     fun settingsSectionShowsPausedStateAfterHostOptOut() {
         composeRule.setContent {
             GooseTheme(themeMode = 2) {
-                HistorySettingsSection(plugin)
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    HistorySettingsSection(plugin)
+                }
             }
         }
-        composeRule.onNodeWithText("Capture active").assertIsDisplayed()
-        composeRule.onNodeWithText("Prod Box").assertIsDisplayed()
+        composeRule.onNodeWithText("Capture active").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Prod Box").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithText("Prod Box").performClick()
-        composeRule.onNodeWithText("Capture paused: host opted out").assertIsDisplayed()
+        composeRule.onNodeWithText("Prod Box").performScrollTo().performClick()
+        composeRule.onNodeWithText("Capture paused: host opted out").performScrollTo().assertIsDisplayed()
     }
 }
