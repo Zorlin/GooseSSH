@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.goosessh.app.GooseApp
 import com.goosessh.app.data.AppRepository
 import com.goosessh.app.data.BiometricAuth
+import com.goosessh.app.data.BiometricGatePolicy
 import com.goosessh.app.data.BiometricPromptResult
 import com.goosessh.app.data.BiometricUnlockDuration
 import com.goosessh.app.data.ConnectionProfile
@@ -162,7 +163,15 @@ fun AppRoot(
             if (!launchedFromShortcut) push(Screen.ConnectionEditor(connection.id))
             return
         }
-        if (connection.requireBiometricUnlock) {
+        val identity = repository.state.value.identities.firstOrNull { it.id == connection.identityId }
+        val keyCached = identity != null && app.biometricUnlockCache.get(identity.id) != null
+        val biometricsAvailable = fragmentActivity?.let { BiometricAuth.isAvailable(it) } == true
+        val needsHostGate = BiometricGatePolicy.needsSeparateHostGate(
+            connectionRequiresBiometric = connection.requireBiometricUnlock,
+            identityPrivateKey = identity?.privateKey,
+            keyAlreadyCached = keyCached,
+        ) || (connection.requireBiometricUnlock && !biometricsAvailable)
+        if (needsHostGate) {
             authenticateConnectionGate(connection) {
                 proceedToOpenConnection(connectionId, launchedFromShortcut)
             }
