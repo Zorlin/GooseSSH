@@ -411,7 +411,7 @@ fun IdentityEditorScreen(
                 onValueChange = { passphrase = it },
                 label = "Key passphrase (optional)",
             )
-            Text("Protection for a generated or replaced key", style = MaterialTheme.typography.labelLarge)
+            Text("Key protection", style = MaterialTheme.typography.labelLarge)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
