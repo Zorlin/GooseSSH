@@ -49,6 +49,9 @@ fun SnippetsScreen(
 ) {
     val state by repository.state.collectAsStateWithLifecycle()
     var deleteId by remember { mutableStateOf<String?>(null) }
+    val sortedSnippets = remember(state.snippets) {
+        state.snippets.sortedBy { it.displayName().lowercase() }
+    }
 
     Scaffold(
         topBar = {
@@ -87,7 +90,7 @@ fun SnippetsScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(state.snippets.sortedBy { it.displayName().lowercase() }, key = { it.id }) { snippet ->
+                items(sortedSnippets, key = { it.id }) { snippet ->
                     SnippetCard(
                         snippet = snippet,
                         onEdit = { onEditSnippet(snippet.id) },

@@ -13,12 +13,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldLabelPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 
 private object MaskOutputTransformation : OutputTransformation {
     override fun TextFieldBuffer.transformOutput() {
@@ -55,16 +56,16 @@ fun AppOutlinedTextField(
     val currentValue by rememberUpdatedState(value)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
 
-    LaunchedEffect(value) {
-        if (state.text.toString() != value) {
-            state.setTextAndPlaceCursorAtEnd(value)
-        }
-    }
     LaunchedEffect(state) {
-        snapshotFlow { state.text.toString() }.collectLatest { newValue ->
+        snapshotFlow { state.text.toString() }.collect { newValue ->
             if (newValue != currentValue) {
                 currentOnValueChange(newValue)
             }
+        }
+    }
+    SideEffect {
+        if (state.text.toString() != value) {
+            state.setTextAndPlaceCursorAtEnd(value)
         }
     }
 

@@ -37,6 +37,9 @@ class PluginHost(
     private val _screenRequests = MutableStateFlow<PluginScreenRequest?>(null)
     val screenRequests: StateFlow<PluginScreenRequest?> = _screenRequests.asStateFlow()
 
+    @Volatile
+    private var activeRegistrations: List<Registration> = emptyList()
+
     fun register(plugin: GoosePlugin, defaultEnabled: Boolean = true) {
         validateManifest(plugin)
         if (registrations.containsKey(plugin.id)) {
@@ -220,9 +223,13 @@ class PluginHost(
         registrations.values.filter { it.enabled }.sortedBy { it.manifest.id }
 
     fun dispatchTerminalInput(session: PluginSessionInfo, bytes: ByteArray) {
-        for (registration in sortedActiveRegistrations()) {
+        val active = activeRegistrations
+        if (active.isEmpty()) return
+        for (registration in active) {
+            val observers = registration.contributions.inputObservers
+            if (observers.isEmpty()) continue
             val snapshot = bytes.copyOf()
-            for (observer in registration.contributions.inputObservers.toList()) {
+            for (observer in observers.toList()) {
                 runCatching { observer.onTerminalInput(session, snapshot) }
                     .onFailure { log("Plugin ${registration.plugin.id} failed in terminal input observer", it) }
             }
@@ -230,9 +237,13 @@ class PluginHost(
     }
 
     fun dispatchTerminalOutput(session: PluginSessionInfo, bytes: ByteArray) {
-        for (registration in sortedActiveRegistrations()) {
+        val active = activeRegistrations
+        if (active.isEmpty()) return
+        for (registration in active) {
+            val observers = registration.contributions.outputObservers
+            if (observers.isEmpty()) continue
             val snapshot = bytes.copyOf()
-            for (observer in registration.contributions.outputObservers.toList()) {
+            for (observer in observers.toList()) {
                 runCatching { observer.onTerminalOutput(session, snapshot) }
                     .onFailure { log("Plugin ${registration.plugin.id} failed in terminal output observer", it) }
             }
@@ -266,7 +277,7 @@ class PluginHost(
     }
 
     private fun dispatchLifecycle(call: (SessionLifecycleListener) -> Unit) {
-        for (registration in sortedActiveRegistrations()) {
+        for (registration in activeRegistrations) {
             for (listener in registration.contributions.lifecycleListeners.toList()) {
                 runCatching { call(listener) }
                     .onFailure { log("Plugin ${registration.plugin.id} failed in lifecycle listener", it) }
@@ -283,6 +294,7 @@ class PluginHost(
 
     private fun publishUiState() {
         val active = sortedActiveRegistrations()
+        activeRegistrations = active
         _uiState.value = PluginUiState(
             terminalActions = active.flatMap { registration ->
                 registration.contributions.actions.map { RegisteredTerminalAction(registration.plugin.id, it) }

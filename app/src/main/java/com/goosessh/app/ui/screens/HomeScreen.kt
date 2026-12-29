@@ -89,13 +89,18 @@ fun HomeScreen(
     var showQuickConnect by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<String?>(null) }
 
-    val frequent = state.connections
-        .filter { it.connectionCount > 0 || it.lastConnectedAt > 0 }
-        .sortedByDescending { it.lastConnectedAt }
-        .take(5)
-
-    val identityNames = state.identities.associate { it.id to it.displayName() }
-    val groupNames = state.groups.associate { it.id to it.name }
+    val frequent = remember(state.connections) {
+        state.connections
+            .filter { it.connectionCount > 0 || it.lastConnectedAt > 0 }
+            .sortedByDescending { it.lastConnectedAt }
+            .take(5)
+    }
+    val identityNames = remember(state.identities) {
+        state.identities.associate { it.id to it.displayName() }
+    }
+    val groupNames = remember(state.groups) {
+        state.groups.associate { it.id to it.name }
+    }
 
     Scaffold(
         topBar = {
