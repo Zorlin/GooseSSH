@@ -94,13 +94,20 @@ fun AddressBookScreen(
     var deleteIdentityId by remember { mutableStateOf<String?>(null) }
     var deletePortForwardId by remember { mutableStateOf<String?>(null) }
 
-    val identityLabels = state.identities.associate { it.id to it.displayName() }
-    val groupLabels = state.groups.associate { it.id to it.name }
-    val connectionLabels = state.connections.associate { it.id to it.displayName() }
-
-    val visibleConnections: List<ConnectionProfile> = state.connections
-        .filter { selectedGroupId == null || it.groupIds.contains(selectedGroupId) }
-        .sortedWith(compareByDescending<ConnectionProfile> { it.lastConnectedAt }.thenBy { it.displayName().lowercase() })
+    val identityLabels = remember(state.identities) {
+        state.identities.associate { it.id to it.displayName() }
+    }
+    val groupLabels = remember(state.groups) {
+        state.groups.associate { it.id to it.name }
+    }
+    val connectionLabels = remember(state.connections) {
+        state.connections.associate { it.id to it.displayName() }
+    }
+    val visibleConnections: List<ConnectionProfile> = remember(state.connections, selectedGroupId) {
+        state.connections
+            .filter { selectedGroupId == null || it.groupIds.contains(selectedGroupId) }
+            .sortedWith(compareByDescending<ConnectionProfile> { it.lastConnectedAt }.thenBy { it.displayName().lowercase() })
+    }
 
     Scaffold(
         topBar = {
@@ -328,12 +335,15 @@ private fun IdentityTab(
         )
         return
     }
+    val sortedIdentities = remember(identities) {
+        identities.sortedBy { it.displayName().lowercase() }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(identities.sortedBy { it.displayName().lowercase() }, key = { it.id }) { identity ->
+        items(sortedIdentities, key = { it.id }) { identity ->
             IdentityCard(
                 identity = identity,
                 onEdit = { onEdit(identity) },

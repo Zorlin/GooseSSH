@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -208,13 +209,15 @@ fun StatsRibbon(
     onMetricClick: (StatsMetric) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val metrics = buildList {
-        if (showCpu) add(StatsMetric.CPU)
-        if (showRam) add(StatsMetric.RAM)
-        if (showLatency) add(StatsMetric.LATENCY)
-        if (showLoad) add(StatsMetric.LOAD)
-        if (showUptime) add(StatsMetric.UPTIME)
-        if (showNetwork) add(StatsMetric.NETWORK)
+    val metrics = remember(showCpu, showRam, showLatency, showLoad, showUptime, showNetwork) {
+        buildList {
+            if (showCpu) add(StatsMetric.CPU)
+            if (showRam) add(StatsMetric.RAM)
+            if (showLatency) add(StatsMetric.LATENCY)
+            if (showLoad) add(StatsMetric.LOAD)
+            if (showUptime) add(StatsMetric.UPTIME)
+            if (showNetwork) add(StatsMetric.NETWORK)
+        }
     }
     if (metrics.isEmpty()) return
     Row(

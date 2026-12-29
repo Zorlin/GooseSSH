@@ -82,14 +82,12 @@ class HistoryPlugin(
             override fun onTerminalInput(session: PluginSessionInfo, bytes: ByteArray) {
                 rememberSession(session)
                 capture.onInput(session, bytes)
-                bumpRevision()
             }
         })
         context.observeTerminalOutput(object : TerminalOutputObserver {
             override fun onTerminalOutput(session: PluginSessionInfo, bytes: ByteArray) {
                 rememberSession(session)
                 capture.onOutput(session, bytes)
-                bumpRevision()
             }
         })
         context.addSessionLifecycleListener(object : SessionLifecycleListener {
