@@ -142,6 +142,10 @@ class HistoryRepositoryTest {
         )
         assertEquals(2, HistorySchema.CURRENT_VERSION)
         assertEquals(0, HistorySchema.migrate({ statements += it }, fromVersion = 2))
+
+        val freshStatements = mutableListOf<String>()
+        assertEquals(1, HistorySchema.migrate({ freshStatements += it }, fromVersion = 0))
+        assertEquals(listOf(HistorySchema.CREATE_V2), freshStatements)
     }
 
     @Test
