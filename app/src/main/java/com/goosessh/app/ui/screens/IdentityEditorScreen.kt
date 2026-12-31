@@ -126,14 +126,24 @@ fun IdentityEditorScreen(
     var protectionEnabled by remember(identityId) {
         mutableStateOf(existingProtection != KeyProtectionLevel.STANDARD)
     }
-    val existingDeviceBound = existing?.privateKey is Secret.DeviceBound
-    val existingBiometricLocked = existing?.privateKey is Secret.BiometricLocked
     var exportAction by remember { mutableStateOf<String?>(null) }
     var showLockKeyDialog by remember { mutableStateOf(false) }
     var showPasteKeyDialog by remember { mutableStateOf(false) }
     var pastedKeyText by remember { mutableStateOf("") }
     var showGenerateKeyDialog by remember { mutableStateOf(false) }
     var lockingKey by remember { mutableStateOf(false) }
+
+    fun replacePrivateKey(text: String) {
+        privateKey = text
+        lockedPrivateKey = null
+        deviceBoundKey = null
+        if (existingProtection != KeyProtectionLevel.STANDARD) {
+            keyProtection = KeyProtectionLevel.STANDARD
+            protectionEnabled = false
+        }
+        error = null
+    }
+
     val keyFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -142,10 +152,7 @@ fun IdentityEditorScreen(
                 context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             }.onSuccess { text ->
                 if (!text.isNullOrBlank()) {
-                    privateKey = text.trim()
-                    lockedPrivateKey = null
-                    deviceBoundKey = null
-                    error = null
+                    replacePrivateKey(text.trim())
                 } else {
                     error = "Selected file is empty"
                 }
@@ -164,11 +171,11 @@ fun IdentityEditorScreen(
     }
 
     fun updateProtectionEnabled(enabled: Boolean) {
-        if (existingDeviceBound) {
+        if (deviceBoundKey != null) {
             showDeviceBoundLockedToast()
             return
         }
-        if (existingBiometricLocked && !enabled) {
+        if (lockedPrivateKey != null && !enabled) {
             Toast.makeText(
                 context,
                 "Protected keys can't downgrade.\nReplace the key to change.",
@@ -504,7 +511,7 @@ fun IdentityEditorScreen(
                         subtitle = "Fingerprint unlock · backup allowed",
                         selected = keyProtection == KeyProtectionLevel.BIOMETRIC,
                         onClick = {
-                            if (existingDeviceBound) {
+                            if (deviceBoundKey != null) {
                                 showDeviceBoundLockedToast()
                             } else {
                                 keyProtection = KeyProtectionLevel.BIOMETRIC
@@ -519,7 +526,7 @@ fun IdentityEditorScreen(
                         subtitle = "No backup or export",
                         selected = keyProtection == KeyProtectionLevel.DEVICE_BOUND,
                         onClick = {
-                            if (existingDeviceBound) {
+                            if (deviceBoundKey != null) {
                                 if (keyProtection != KeyProtectionLevel.DEVICE_BOUND) {
                                     showDeviceBoundLockedToast()
                                 }
@@ -725,10 +732,7 @@ fun IdentityEditorScreen(
                     onClick = {
                         val text = pastedKeyText.trim()
                         if (text.isNotEmpty()) {
-                            privateKey = text
-                            lockedPrivateKey = null
-                            deviceBoundKey = null
-                            error = null
+                            replacePrivateKey(text)
                         } else {
                             error = "Pasted key is empty"
                         }
