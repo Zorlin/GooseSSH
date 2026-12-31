@@ -99,12 +99,12 @@ class HistoryCaptureService(
 
     fun setCaptureEnabled(enabled: Boolean) {
         policy.captureEnabled = enabled
-        if (!enabled) resetDrafts()
+        if (!enabled) resetCaptureStates()
     }
 
     fun setManualPaused(paused: Boolean) {
         policy.manualPaused = paused
-        if (paused) resetDrafts()
+        if (paused) resetCaptureStates()
     }
 
     fun setHostOptedOut(hostId: String, optedOut: Boolean) {
@@ -113,19 +113,25 @@ class HistoryCaptureService(
         } else {
             policy.optedOutHostIds - hostId
         }
-        resetDrafts()
+        if (optedOut) {
+            sessions.values
+                .filter { (it.session.hostConnectionId ?: it.session.host) == hostId }
+                .forEach(::resetCaptureState)
+        } else {
+            resetDrafts()
+        }
     }
 
     fun setEchoDisabled(sessionId: String, disabled: Boolean) {
         policy.setEchoDisabled(sessionId, disabled)
         sessions[sessionId]?.echoDisabled = disabled
-        if (disabled) resetDraft(sessionId)
+        if (disabled) sessions[sessionId]?.let(::resetCaptureState)
     }
 
     fun setInteractiveSecretPrompt(sessionId: String, active: Boolean) {
         policy.setInteractiveSecretPrompt(sessionId, active)
         sessions[sessionId]?.secretPromptActive = active
-        if (active) resetDraft(sessionId)
+        if (active) sessions[sessionId]?.let(::resetCaptureState)
     }
 
     private fun queueCommands(state: SessionState, commands: List<String>) {
@@ -221,8 +227,14 @@ class HistoryCaptureService(
         resetLine(state)
     }
 
-    private fun resetDraft(sessionId: String) {
-        sessions[sessionId]?.let(::resetLine)
+    private fun resetCaptureState(state: SessionState) {
+        resetLine(state)
+        state.pending.clear()
+        state.verificationBuffer.clear()
+    }
+
+    private fun resetCaptureStates() {
+        sessions.values.forEach(::resetCaptureState)
     }
 
     private fun resetDrafts() {

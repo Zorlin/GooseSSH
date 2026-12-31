@@ -205,6 +205,23 @@ class HistoryCaptureServiceTest {
     }
 
     @Test
+    fun pendingCommandsAreDiscardedWhenCaptureStops() {
+        val stops = listOf<(Fixture) -> Unit>(
+            { it.service.setCaptureEnabled(false) },
+            { it.service.setManualPaused(true) },
+            { it.service.setHostOptedOut("host-1", true) },
+        )
+        for (stop in stops) {
+            val fixture = Fixture()
+            fixture.service.onSessionAuthenticated(session)
+            fixture.type("echo secret\r")
+            stop(fixture)
+            fixture.echo("echo secret\r\n")
+            assertTrue(fixture.repo.all().isEmpty())
+        }
+    }
+
+    @Test
     fun perHostOptOutAndPauseStatesSuppressCaptureAndResetDraft() {
         val fixture = Fixture(clock = { 5000L })
         val service = fixture.service
