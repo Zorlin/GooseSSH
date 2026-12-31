@@ -761,6 +761,7 @@ class TerminalSession(
             } catch (e: Exception) {
                 if (!closed.get() && _status.value is SessionStatus.Connected) {
                     _status.value = SessionStatus.Disconnected(e.message ?: "Connection closed")
+                    notifyDisconnected(e.message ?: "Connection closed")
                     restartStatsPolling()
                 }
             }
