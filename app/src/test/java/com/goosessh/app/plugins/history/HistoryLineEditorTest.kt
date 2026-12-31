@@ -76,6 +76,19 @@ class HistoryLineEditorTest {
     }
 
     @Test
+    fun editingRecalledHistoryWithBackspaceKeepsEditedLine() {
+        val editor = HistoryLineEditor()
+        editor.feed("one\r".toByteArray())
+        editor.feed("two\r".toByteArray())
+        editor.feed(esc('['.code, 'A'.code))
+        assertEquals("two", editor.lineText)
+        editor.feed(byteArrayOf(0x7f))
+        assertEquals("tw", editor.lineText)
+        editor.feed(esc('['.code, 'B'.code))
+        assertEquals("tw", editor.lineText)
+    }
+
+    @Test
     fun bracketedPasteTreatsCrLfAsOneNewline() {
         val editor = HistoryLineEditor()
         editor.feed(esc('['.code, '2'.code, '0'.code, '0'.code, '~'.code))
