@@ -454,10 +454,12 @@ private fun QuickConnectDialog(
                         cleanUser = parts[0]
                         cleanHost = parts[1]
                     }
-                    val parsedPort = port.toIntOrNull()?.takeIf { it in 1..65535 } ?: 22
+                    val parsedPort = port.trim().toIntOrNull()
                     when {
                         cleanHost.isBlank() -> error = "Host is required"
                         cleanUser.isBlank() -> error = "Username is required"
+                        parsedPort == null || parsedPort !in 1..65535 ->
+                            error = "Port must be between 1 and 65535"
                         else -> {
                             val spec = if (save) {
                                 repository.saveQuickConnection(cleanHost, parsedPort, cleanUser, password)
