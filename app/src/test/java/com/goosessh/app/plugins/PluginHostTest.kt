@@ -316,6 +316,31 @@ class PluginHostTest {
     }
 
     @Test
+    fun unregisterReleasesOscClaims() {
+        val host = newHost()
+        host.register(TestPlugin("com.example.osc-owner", onEnableBlock = { ctx ->
+            ctx.claimOsc(7001, object : OscEventInterceptor {
+                override fun onOscEvent(session: PluginSessionInfo, event: OscEvent) = Unit
+            })
+        }))
+        assertTrue(host.interceptOsc(session(), 7001, "hello".toByteArray()))
+
+        host.unregister("com.example.osc-owner")
+        assertFalse(host.interceptOsc(session(), 7001, "hello".toByteArray()))
+
+        val received = mutableListOf<String>()
+        host.register(TestPlugin("com.example.osc-new", onEnableBlock = { ctx ->
+            ctx.claimOsc(7001, object : OscEventInterceptor {
+                override fun onOscEvent(session: PluginSessionInfo, event: OscEvent) {
+                    received += String(event.payload, Charsets.UTF_8)
+                }
+            })
+        }))
+        assertTrue(host.interceptOsc(session(), 7001, "again".toByteArray()))
+        assertEquals(listOf("again"), received)
+    }
+
+    @Test
     fun undeclaredCapabilitiesAreDenied() {
         val logs = mutableListOf<String>()
         val host = newHost(logs = logs)
