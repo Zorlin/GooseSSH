@@ -19,6 +19,7 @@ class HistoryLineEditor(
     private var escapeState = EscapeState.NONE
     private val csi = StringBuilder()
     private var inPaste = false
+    private var pasteLastWasCr = false
     private val utf8 = ByteArrayOutputStream()
 
     val lineText: String get() = line.toString()
@@ -33,6 +34,7 @@ class HistoryLineEditor(
         escapeState = EscapeState.NONE
         csi.clear()
         inPaste = false
+        pasteLastWasCr = false
         utf8.reset()
     }
 
@@ -51,6 +53,11 @@ class HistoryLineEditor(
     }
 
     private fun consumeNormal(value: Int, completed: MutableList<String>) {
+        if (inPaste && value == 0x0A && pasteLastWasCr) {
+            pasteLastWasCr = false
+            return
+        }
+        pasteLastWasCr = inPaste && value == 0x0D
         when {
             value == 0x1B -> {
                 escapeState = EscapeState.ESC
