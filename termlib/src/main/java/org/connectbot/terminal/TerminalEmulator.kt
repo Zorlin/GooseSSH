@@ -35,6 +35,42 @@ import kotlin.coroutines.startCoroutine
 
 private val logger = LoggerFactory.getLogger("org.connectbot.terminal.TerminalEmulator")
 
+private const val KEY_MODIFIER_CTRL = 4
+
+/**
+ * Legacy terminals have no distinct encoding for Ctrl+Tab: it is the same byte as Tab (0x09).
+ * Passing Ctrl through to libvterm emits a kitty-protocol CSI-u sequence (ESC [ 9 ; 5 u), which
+ * shells treat as literal `;5u` input. Drop Ctrl for Tab while keeping Shift/Alt behavior.
+ */
+internal fun normalizeKeyModifiersForLegacyTab(modifiers: Int, key: Int): Int =
+    if (key == VTermKey.TAB) modifiers and KEY_MODIFIER_CTRL.inv() else modifiers
+
+private fun legacyControlCodepoint(codepoint: Int): Int? = when (codepoint) {
+    'i'.code, 'I'.code -> 0x09 // Tab / Ctrl-I
+    'j'.code, 'J'.code -> 0x0A // LF / Ctrl-J
+    'm'.code, 'M'.code -> 0x0D // CR / Ctrl-M
+    '['.code -> 0x1B // Escape / Ctrl-[
+    else -> null
+}
+
+/**
+ * libvterm emits CSI-u for Ctrl+Tab and for the Ctrl letters i/j/m/[ so they can be
+ * distinguished from Tab/LF/CR/Escape. Legacy shells treat those CSI-u sequences as literal
+ * characters, so normalize them back to the standard control bytes they represent.
+ */
+internal fun normalizeCharacterCodepointForLegacyControl(modifiers: Int, codepoint: Int): Int {
+    if (modifiers and KEY_MODIFIER_CTRL == 0) return codepoint
+    return legacyControlCodepoint(codepoint) ?: codepoint
+}
+
+internal fun normalizeCharacterModifiersForLegacyControl(modifiers: Int, codepoint: Int): Int {
+    if (modifiers and KEY_MODIFIER_CTRL == 0) return modifiers
+    if (codepoint == '\t'.code || legacyControlCodepoint(codepoint) != null) {
+        return modifiers and KEY_MODIFIER_CTRL.inv()
+    }
+    return modifiers
+}
+
 /**
  * URL discovered in terminal output.
  *
@@ -749,10 +785,11 @@ internal class TerminalEmulatorImpl(
      */
     override fun dispatchKey(modifiers: Int, key: Int) {
         checkNotClosed()
+        val effectiveModifiers = normalizeKeyModifiersForLegacyTab(modifiers, key)
         commands.call {
             synchronized(damageLock) {
                 checkNotClosed()
-                terminalNative.dispatchKey(modifiers, key)
+                terminalNative.dispatchKey(effectiveModifiers, key)
             }
         }
     }
@@ -762,10 +799,12 @@ internal class TerminalEmulatorImpl(
      */
     override fun dispatchCharacter(modifiers: Int, codepoint: Int) {
         checkNotClosed()
+        val effectiveCodepoint = normalizeCharacterCodepointForLegacyControl(modifiers, codepoint)
+        val effectiveModifiers = normalizeCharacterModifiersForLegacyControl(modifiers, codepoint)
         commands.call {
             synchronized(damageLock) {
                 checkNotClosed()
-                terminalNative.dispatchCharacter(modifiers, codepoint)
+                terminalNative.dispatchCharacter(effectiveModifiers, effectiveCodepoint)
             }
         }
     }
