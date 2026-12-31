@@ -1179,7 +1179,15 @@ internal class TerminalEmulatorImpl(
         val payload = textDecoder.accept(kind, command, data, initial, final) ?: return 1
         return when (kind) {
             TerminalTextDecoder.PROPERTY -> setTermProp(command, TerminalProperty.StringValue(payload))
-            TerminalTextDecoder.CLIPBOARD -> if (payload.isEmpty()) 1 else onOscSequence(52, "c;$payload", 0, 0)
+            TerminalTextDecoder.CLIPBOARD -> if (payload.isEmpty()) {
+                1
+            } else {
+                // libvterm's selection callback already base64-decoded OSC 52 data.
+                synchronized(damageLock) {
+                    postCallback { onClipboardCopy?.invoke(payload) }
+                }
+                1
+            }
             else -> onOscSequence(command, payload, cursorRow, cursorCol)
         }
     }
