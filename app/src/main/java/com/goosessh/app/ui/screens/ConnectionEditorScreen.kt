@@ -59,11 +59,36 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Retained outside the screen composition so navigating to a child screen keeps the draft. */
+class ConnectionEditorDraft(existing: ConnectionProfile?) {
+    val nicknameState = mutableStateOf(existing?.nickname.orEmpty())
+    val hostState = mutableStateOf(existing?.host.orEmpty())
+    val portState = mutableStateOf((existing?.port ?: 22).toString())
+    val identityIdState = mutableStateOf(existing?.identityId)
+    val selectedGroupIdsState = mutableStateOf(existing?.groupIds?.toSet() ?: emptySet())
+    val runSnippetIdState = mutableStateOf(existing?.runSnippetId)
+    val backspaceModeState = mutableStateOf(existing?.backspaceMode ?: 0)
+    val showCpuStatState = mutableStateOf(existing?.showCpuStat ?: true)
+    val showRamStatState = mutableStateOf(existing?.showRamStat ?: true)
+    val showLatencyStatState = mutableStateOf(existing?.showLatencyStat ?: true)
+    val showLoadStatState = mutableStateOf(existing?.showLoadStat ?: false)
+    val showUptimeStatState = mutableStateOf(existing?.showUptimeStat ?: false)
+    val showNetworkStatState = mutableStateOf(existing?.showNetworkStat ?: false)
+    val allowRemoteClipboardState = mutableStateOf(existing?.allowRemoteClipboard ?: false)
+    val requireBiometricUnlockState = mutableStateOf(existing?.requireBiometricUnlock ?: false)
+    val hostLockAuthGrantedState = mutableStateOf(false)
+    val securityPromptBusyState = mutableStateOf(false)
+    val iconKindState = mutableStateOf(existing?.iconKind ?: "default")
+    val iconValueState = mutableStateOf(existing?.iconValue.orEmpty())
+    val iconColorArgbState = mutableStateOf(existing?.iconColorArgb)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ConnectionEditorScreen(
     repository: AppRepository,
     connectionId: String?,
+    draft: ConnectionEditorDraft,
     onBack: () -> Unit,
     onNewIdentity: () -> Unit,
 ) {
@@ -71,28 +96,26 @@ fun ConnectionEditorScreen(
     val existing = remember(connectionId) {
         repository.state.value.connections.firstOrNull { it.id == connectionId }
     }
-    var nickname by remember(connectionId) { mutableStateOf(existing?.nickname.orEmpty()) }
-    var host by remember(connectionId) { mutableStateOf(existing?.host.orEmpty()) }
-    var port by remember(connectionId) { mutableStateOf((existing?.port ?: 22).toString()) }
-    var identityId by remember(connectionId) { mutableStateOf(existing?.identityId) }
-    var selectedGroupIds by remember(connectionId) { mutableStateOf(existing?.groupIds?.toSet() ?: emptySet()) }
-    var runSnippetId by remember(connectionId) { mutableStateOf(existing?.runSnippetId) }
-    var backspaceMode by remember(connectionId) { mutableStateOf(existing?.backspaceMode ?: 0) }
-    var showCpuStat by remember(connectionId) { mutableStateOf(existing?.showCpuStat ?: true) }
-    var showRamStat by remember(connectionId) { mutableStateOf(existing?.showRamStat ?: true) }
-    var showLatencyStat by remember(connectionId) { mutableStateOf(existing?.showLatencyStat ?: true) }
-    var showLoadStat by remember(connectionId) { mutableStateOf(existing?.showLoadStat ?: false) }
-    var showUptimeStat by remember(connectionId) { mutableStateOf(existing?.showUptimeStat ?: false) }
-    var showNetworkStat by remember(connectionId) { mutableStateOf(existing?.showNetworkStat ?: false) }
-    var allowRemoteClipboard by remember(connectionId) { mutableStateOf(existing?.allowRemoteClipboard ?: false) }
-    var requireBiometricUnlock by remember(connectionId) {
-        mutableStateOf(existing?.requireBiometricUnlock ?: false)
-    }
-    var hostLockAuthGranted by remember(connectionId) { mutableStateOf(false) }
-    var securityPromptBusy by remember(connectionId) { mutableStateOf(false) }
-    var iconKind by remember(connectionId) { mutableStateOf(existing?.iconKind ?: "default") }
-    var iconValue by remember(connectionId) { mutableStateOf(existing?.iconValue.orEmpty()) }
-    var iconColorArgb by remember(connectionId) { mutableStateOf(existing?.iconColorArgb) }
+    var nickname by draft.nicknameState
+    var host by draft.hostState
+    var port by draft.portState
+    var identityId by draft.identityIdState
+    var selectedGroupIds by draft.selectedGroupIdsState
+    var runSnippetId by draft.runSnippetIdState
+    var backspaceMode by draft.backspaceModeState
+    var showCpuStat by draft.showCpuStatState
+    var showRamStat by draft.showRamStatState
+    var showLatencyStat by draft.showLatencyStatState
+    var showLoadStat by draft.showLoadStatState
+    var showUptimeStat by draft.showUptimeStatState
+    var showNetworkStat by draft.showNetworkStatState
+    var allowRemoteClipboard by draft.allowRemoteClipboardState
+    var requireBiometricUnlock by draft.requireBiometricUnlockState
+    var hostLockAuthGranted by draft.hostLockAuthGrantedState
+    var securityPromptBusy by draft.securityPromptBusyState
+    var iconKind by draft.iconKindState
+    var iconValue by draft.iconValueState
+    var iconColorArgb by draft.iconColorArgbState
     var showIconPicker by remember { mutableStateOf(false) }
     var iconError by remember { mutableStateOf<String?>(null) }
     var showGroupPrompt by remember { mutableStateOf(false) }
