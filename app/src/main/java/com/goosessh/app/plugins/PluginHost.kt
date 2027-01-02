@@ -59,10 +59,11 @@ class PluginHost(
     }
 
     fun unregister(pluginId: String) {
-        val registration = registrations.remove(pluginId) ?: return
+        val registration = registrations[pluginId] ?: return
         if (registration.enabled) {
             disableInternal(registration)
         }
+        registrations.remove(pluginId)
         publishUiState()
     }
 

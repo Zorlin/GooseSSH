@@ -76,6 +76,35 @@ class HistoryLineEditorTest {
     }
 
     @Test
+    fun editingRecalledHistoryWithBackspaceKeepsEditedLine() {
+        val editor = HistoryLineEditor()
+        editor.feed("one\r".toByteArray())
+        editor.feed("two\r".toByteArray())
+        editor.feed(esc('['.code, 'A'.code))
+        assertEquals("two", editor.lineText)
+        editor.feed(byteArrayOf(0x7f))
+        assertEquals("tw", editor.lineText)
+        editor.feed(esc('['.code, 'B'.code))
+        assertEquals("tw", editor.lineText)
+    }
+
+    @Test
+    fun bracketedPasteTreatsCrLfAsOneNewline() {
+        val editor = HistoryLineEditor()
+        editor.feed(esc('['.code, '2'.code, '0'.code, '0'.code, '~'.code))
+        editor.feed("echo one\r\necho two\r\necho three".toByteArray())
+        editor.feed(esc('['.code, '2'.code, '0'.code, '1'.code, '~'.code))
+        assertEquals("echo one\necho two\necho three", editor.lineText)
+
+        val split = HistoryLineEditor()
+        split.feed(esc('['.code, '2'.code, '0'.code, '0'.code, '~'.code))
+        split.feed("a\r".toByteArray())
+        split.feed("\nb".toByteArray())
+        split.feed(esc('['.code, '2'.code, '0'.code, '1'.code, '~'.code))
+        assertEquals("a\nb", split.lineText)
+    }
+
+    @Test
     fun onlyNonBlankCommandsEnterHistory() {
         val editor = HistoryLineEditor()
         assertEquals(emptyList<String>(), editor.feed("   \r".toByteArray()))

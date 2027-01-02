@@ -92,7 +92,7 @@ object HistorySchema {
             executor(CREATE_V2)
             count++
         }
-        if (fromVersion <= 1) {
+        if (fromVersion == 1) {
             MIGRATE_V1_TO_V2.forEach {
                 executor(it)
                 count++

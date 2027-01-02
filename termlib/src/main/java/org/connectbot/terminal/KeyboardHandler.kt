@@ -289,7 +289,10 @@ internal class KeyboardHandler(
         // Check if this is a special key that libvterm handles
         val vtermKey = mapToVTermKey(key)
         if (vtermKey != null) {
-            val modifiers = buildModifierMask(ctrl, alt, shift)
+            val modifiers = normalizeKeyModifiersForLegacyTab(
+                buildModifierMask(ctrl, alt, shift),
+                vtermKey,
+            )
             pendingDeadChar = 0
             terminalEmulator.dispatchKey(modifiers, vtermKey)
             modifierManager?.clearTransients()
@@ -302,7 +305,12 @@ internal class KeyboardHandler(
         val codepoint = getCodePointFromKeyEvent(event, extraShift = stickyShift, stripAlt = stripAltGr)
         if (codepoint != null) {
             val modifiers = buildModifierMask(ctrl, alt, shift)
-            dispatchCodePoint(codepoint) { cp -> terminalEmulator.dispatchCharacter(modifiers, cp) }
+            dispatchCodePoint(codepoint) { cp ->
+                terminalEmulator.dispatchCharacter(
+                    normalizeCharacterModifiersForLegacyControl(modifiers, cp),
+                    normalizeCharacterCodepointForLegacyControl(modifiers, cp),
+                )
+            }
             modifierManager?.clearTransients()
             onInputProcessed?.invoke()
             return true
@@ -318,6 +326,8 @@ internal class KeyboardHandler(
     fun onCharacterInput(char: Char, ctrl: Boolean = false, alt: Boolean = false): Boolean {
         if (!inputEnabled) return true
         val modifiers = buildModifierMask(ctrl, alt, false)
+        val normalizedCodepoint = normalizeCharacterCodepointForLegacyControl(modifiers, char.code)
+        val normalizedModifiers = normalizeCharacterModifiersForLegacyControl(modifiers, char.code)
         val compose = composeMode
         if (compose != null && compose.isActive) {
             if (modifiers and TERMINAL_SHORTCUT_MODIFIERS == 0) {
@@ -327,7 +337,11 @@ internal class KeyboardHandler(
             flushComposition()
         }
 
-        dispatchCodepointOrEnter(modifiers, char.code)
+        if (normalizedCodepoint != char.code) {
+            terminalEmulator.dispatchCharacter(normalizedModifiers, normalizedCodepoint)
+        } else {
+            dispatchCodepointOrEnter(normalizedModifiers, char.code)
+        }
         modifierManager?.clearTransients()
         onInputProcessed?.invoke()
         return true

@@ -30,6 +30,7 @@ import com.goosessh.app.data.SessionSpec
 import com.goosessh.app.shortcuts.LauncherShortcuts
 import com.goosessh.app.ui.components.BiometricUnlockDialog
 import com.goosessh.app.ui.screens.AddressBookScreen
+import com.goosessh.app.ui.screens.ConnectionEditorDraft
 import com.goosessh.app.ui.screens.ConnectionEditorScreen
 import com.goosessh.app.ui.screens.HomeScreen
 import com.goosessh.app.ui.screens.IdentityEditorScreen
@@ -42,6 +43,8 @@ import com.goosessh.app.ui.screens.SnippetsScreen
 import com.goosessh.app.ui.screens.TerminalScreen
 import com.goosessh.app.ssh.SessionStatus
 import kotlinx.coroutines.launch
+
+private const val NEW_CONNECTION_DRAFT_KEY = "new-connection"
 
 private sealed interface Screen {
     data object Home : Screen
@@ -140,6 +143,7 @@ fun AppRoot(
             addAll(restoreBackStack(resumeStore, repository))
         }
     }
+    val connectionDrafts = remember { mutableMapOf<String, ConnectionEditorDraft>() }
     val pluginUi by app.plugins.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var pendingUnlockConnectionId by remember { mutableStateOf<String?>(null) }
@@ -160,6 +164,10 @@ fun AppRoot(
     }
 
     fun pop() {
+        val top = backStack.lastOrNull()
+        if (top is Screen.ConnectionEditor) {
+            connectionDrafts.remove(top.connectionId ?: NEW_CONNECTION_DRAFT_KEY)
+        }
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
     }
 
@@ -412,12 +420,24 @@ fun AppRoot(
             },
         )
 
-        is Screen.ConnectionEditor -> ConnectionEditorScreen(
-            repository = repository,
-            connectionId = screen.connectionId,
-            onBack = { pop() },
-            onNewIdentity = { push(Screen.IdentityEditor(null)) },
-        )
+        is Screen.ConnectionEditor -> {
+            val draftKey = screen.connectionId ?: NEW_CONNECTION_DRAFT_KEY
+            val draft = connectionDrafts.getOrPut(draftKey) {
+                ConnectionEditorDraft(
+                    repository.state.value.connections.firstOrNull { it.id == screen.connectionId },
+                )
+            }
+            ConnectionEditorScreen(
+                repository = repository,
+                connectionId = screen.connectionId,
+                draft = draft,
+                onBack = {
+                    connectionDrafts.remove(draftKey)
+                    pop()
+                },
+                onNewIdentity = { push(Screen.IdentityEditor(null)) },
+            )
+        }
 
         is Screen.IdentityEditor -> IdentityEditorScreen(
             repository = repository,
